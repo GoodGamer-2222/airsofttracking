@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Airsoft Flip Tracker</title>
+<style>
+:root{
+  --bg:#f5f6f4; --panel:#ffffff; --ink:#1d2320; --muted:#68726c; --line:#dde2de;
+  --accent:#2f6f4f; --accent-ink:#ffffff; --pos:#1f7a45; --neg:#b3382c; --warn:#a86a00; --warnbg:#fff3d6;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#141816; --panel:#1d2320; --ink:#e8ede9; --muted:#97a39b; --line:#2e3631;
+    --accent:#58b985; --accent-ink:#0e1411; --pos:#5ccf8a; --neg:#ef7a6c; --warn:#e8b04a; --warnbg:#3a2f14; color-scheme: dark; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{background:var(--panel);border-bottom:1px solid var(--line);padding:12px 16px;position:sticky;top:0;z-index:5}
+header .top{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:18px;margin:0}
+#status{font-size:13px;color:var(--muted)}
+#status.err{color:var(--neg)} #status.warn{color:var(--warn)}
+nav{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+nav button{background:none;border:1px solid var(--line);color:var(--ink);padding:6px 12px;border-radius:6px;cursor:pointer;font:inherit}
+nav button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+main{max-width:1050px;margin:0 auto;padding:16px}
+h2{font-size:17px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px}
+.stat .l{font-size:13px;color:var(--muted)} .stat .v{font-size:22px;font-weight:650;margin-top:2px}
+.stat .s{font-size:12px;color:var(--muted)}
+.pos{color:var(--pos)} .neg{color:var(--neg)} .muted{color:var(--muted)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:16px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--muted);font-weight:600}
+td.n,th.n{text-align:right;white-space:nowrap}
+.tablewrap{overflow-x:auto}
+button,.btn{font:inherit;cursor:pointer}
+.btn,button.primary{background:var(--accent);color:var(--accent-ink);border:0;border-radius:6px;padding:7px 14px}
+button.ghost{background:none;border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:6px 12px}
+button.small{padding:3px 8px;font-size:13px}
+button.danger{color:var(--neg)}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px;width:100%}
+.toolbar input,.toolbar select{width:auto}
+label{display:block;margin-bottom:10px;font-size:13px;color:var(--muted)}
+label input,label select,label textarea{margin-top:3px;color:var(--ink);font-size:15px}
+label.chk{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:14px;margin-bottom:4px}
+label.chk input{width:auto;margin:0}
+fieldset{border:1px solid var(--line);border-radius:6px;margin:0 0 12px;padding:8px 10px}
+legend{font-size:13px;color:var(--muted);padding:0 4px}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:min(520px,94vw);padding:18px;max-height:92vh}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.inrow{display:grid;grid-template-columns:1fr 110px auto;gap:6px;margin-bottom:6px}
+.tag{display:inline-block;border-radius:10px;padding:1px 8px;font-size:12px;border:1px solid var(--line)}
+.tag.stale{background:var(--warnbg);color:var(--warn);border-color:var(--warn)}
+.preview{background:var(--bg);border-radius:6px;padding:8px 10px;margin-bottom:12px;font-size:14px}
+svg text{fill:var(--muted);font-size:11px} svg .bpos{fill:var(--pos)} svg .bneg{fill:var(--neg)} svg line{stroke:var(--line)}
+.empty{padding:18px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Airsoft Flip Tracker</h1>
+    <span id="status"></span>
+  </div>
+  <nav id="nav"></nav>
+</header>
+<main id="app"></main>
+<dialog id="dlg"></dialog>
+
+<script>
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD'});
+const money = n => fmt.format(n || 0);
+const num = v => parseFloat(v) || 0;
+const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); };
+const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00') - new Date(a + 'T00:00')) / 864e5);
+const cls = n => n > 0.004 ? 'pos' : n < -0.004 ? 'neg' : '';
+const PLATFORMS = ['HopUp', 'Facebook', 'eBay', 'Local / cash', 'Other'];
+
+function b64enc(str){ const bytes = new TextEncoder().encode(str); let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s); }
+function b64dec(b64){ const bin = atob(b64.replace(/\s/g, '')); const bytes = Uint8Array.from(bin, c => c.charCodeAt(0)); return new TextDecoder().decode(bytes); }
+
+/* ---------- state ---------- */
+const blank = () => ({version:1, settings:{feePct:10, staleDays:30}, items:[], trades:[]});
+function normalize(d){
+  const s = Object.assign(blank(), d || {});
+  s.settings = Object.assign({feePct:10, staleDays:30}, s.settings || {});
+  s.items = s.items || []; s.trades = s.trades || [];
+  return s;
+}
+let S = normalize(JSON.parse(localStorage.getItem('ag_data') || 'null'));
+let sha = localStorage.getItem('ag_sha') || null;
+let dirty = localStorage.getItem('ag_dirty') === '1';
+let view = 'dash';
+let invFilter = {status:'stock', q:''};
+
+const basis = it => it.acquiredVia === 'trade' ? num(it.tradeBasis) : num(it.buyPrice) + num(it.buyShip);
+// Buyer-paid shipping goes straight to the label, so it never touches your money. It only raises the fee.
+const saleNet = s => num(s.price) - num(s.fee) - num(s.shipCost);
+const itemProfit = it => saleNet(it.sale) - basis(it);
+
+/* ---------- GitHub sync ---------- */
+const gh = {
+  cfg(){ return JSON.parse(localStorage.getItem('ag_cfg') || '{}'); },
+  ok(){ const c = this.cfg(); return !!(c.owner && c.repo && c.token); },
+  url(){ const c = this.cfg(); return `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/` + (c.path || 'data.json').split('/').map(encodeURIComponent).join('/'); },
+  headers(){ return {Authorization:'Bearer ' + this.cfg().token, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28'}; }
+};
+function setStatus(t, kind){ const el = $('#status'); el.textContent = t; el.className = kind || ''; }
+function persistLocal(){ localStorage.setItem('ag_data', JSON.stringify(S)); localStorage.setItem('ag_dirty', dirty ? '1' : '0'); if (sha) localStorage.setItem('ag_sha', sha); else localStorage.removeItem('ag_sha'); }
+
+async function pull(force){
+  if (!gh.ok()) { setStatus('Saved in this browser only. Add GitHub details in Settings to sync.'); return; }
+  setStatus('Loading from GitHub…');
+  try {
+    const c = gh.cfg();
+    const r = await fetch(gh.url() + '?ref=' + encodeURIComponent(c.branch || 'main') + '&_=' + Date.now(), {headers:gh.headers(), cache:'no-store'});
+    if (r.status === 404) { sha = null; persistLocal(); setStatus('No data file in the repo yet. It will be created on your next save (or press Push now).', 'warn'); return; }
+    if (r.status === 401 || r.status === 403) throw new Error('GitHub rejected the token. Check its permissions.');
+    if (!r.ok) throw new Error('GitHub error ' + r.status);
+    const j = await r.json();
+    const remote = normalize(JSON.parse(b64dec(j.content)));
+    if (dirty && !force && !confirm('You have changes that have not synced yet. Replace them with the version on GitHub?')) { setStatus('Unsynced local changes. Press Push now to keep them.', 'warn'); return; }
+    S = remote; sha = j.sha; dirty = false; persistLocal(); render();
+    setStatus('Synced with GitHub ✓');
+  } catch (e) { setStatus('Could not load from GitHub: ' + e.message, 'err'); }
+}
+
+let pushing = false, pushAgain = false, pushTimer = null;
+async function push(){
+  if (!gh.ok()) return;
+  if (pushing) { pushAgain = true; return; }
+  pushing = true; setStatus('Saving to GitHub…');
+  try {
+    const c = gh.cfg();
+    const body = {message:'Update tracker data', content:b64enc(JSON.stringify(S, null, 2)), branch:c.branch || 'main'};
+    if (sha) body.sha = sha;
+    const r = await fetch(gh.url(), {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, gh.headers()), body:JSON.stringify(body)});
+    if (r.status === 409 || r.status === 422) throw new Error('The file changed on GitHub (or was not loaded yet). Press Pull now, then redo your last change.');
+    if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error('GitHub says no (' + r.status + '). Check the token, repo name and permissions.');
+    if (!r.ok) throw new Error('GitHub error ' + r.status);
+    const j = await r.json(); sha = j.content.sha; dirty = false; persistLocal();
+    setStatus('Saved to GitHub ✓');
+  } catch (e) { setStatus('Sync failed: ' + e.message, 'err'); }
+  finally { pushing = false; if (pushAgain) { pushAgain = false; if (dirty) push(); } }
+}
+
+function save(){
+  dirty = true; persistLocal(); render();
+  if (gh.ok()) { setStatus('Unsynced changes…', 'warn'); clearTimeout(pushTimer); pushTimer = setTimeout(push, 1200); }
+  else setStatus('Saved in this browser only. Add GitHub details in Settings to sync.');
+}
+
+/* ---------- stats ---------- */
+function stats(){
+  const st = {spent:0, gross:0, fees:0, shipOut:0, net:0, profit:0, soldBasis:0, soldCount:0, daysSum:0, invCost:0, invCount:0, stale:[], cashRec:0};
+  const sd = S.settings.staleDays;
+  for (const it of S.items) {
+    if (it.acquiredVia !== 'trade') st.spent += basis(it);
+    if (it.status === 'sold' && it.sale) {
+      const s = it.sale;
+      st.gross += num(s.price); st.fees += num(s.fee); st.shipOut += num(s.shipCost);
+      st.net += saleNet(s); st.profit += itemProfit(it); st.soldBasis += basis(it); st.soldCount++;
+      st.daysSum += Math.max(0, daysBetween(it.buyDate, s.date));
+    } else if (it.status === 'stock') {
+      st.invCost += basis(it); st.invCount++;
+      if (daysBetween(it.buyDate, today()) > sd) st.stale.push(it);
+    }
+  }
+  for (const t of S.trades) { st.spent += num(t.cashPaid) + num(t.extra); st.cashRec += num(t.cashReceived); }
+  st.cashFlow = st.net + st.cashRec - st.spent;
+  st.roi = st.soldBasis > 0 ? st.profit / st.soldBasis * 100 : 0;
+  st.avgDays = st.soldCount ? st.daysSum / st.soldCount : 0;
+  return st;
+}
+
+/* ---------- views ---------- */
+const TABS = [['dash','Dashboard'],['inv','Inventory'],['trades','Trades'],['settings','Settings']];
+function renderNav(){ $('#nav').innerHTML = TABS.map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-act="tab" data-v="${k}">${l}</button>`).join(''); }
+function render(){ renderNav(); $('#app').innerHTML = ({dash:viewDash, inv:viewInv, trades:viewTrades, settings:viewSettings})[view](); }
+
+function stat(l, v, s, c){ return `<div class="stat"><div class="l">${l}</div><div class="v ${c || ''}">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`; }
+
+function viewDash(){
+  const t = stats();
+  const stale = t.stale.sort((a, b) => a.buyDate.localeCompare(b.buyDate));
+  return `
+  <div class="grid">
+    ${stat('Total spent', money(t.spent), 'cash out on purchases + trades')}
+    ${stat('Realized profit', money(t.profit), t.soldCount + ' sold · ROI ' + t.roi.toFixed(1) + '%', cls(t.profit))}
+    ${stat('Inventory at cost', money(t.invCost), t.invCount + ' item' + (t.invCount === 1 ? '' : 's') + ' in stock')}
+    ${stat('Net cash flow', money(t.cashFlow), 'cash in − cash out. Plus inventory = profit', cls(t.cashFlow))}
+  </div>
+  <div class="grid">
+    ${stat('Gross sales', money(t.gross), 'item prices, before fees')}
+    ${stat('Platform fees', money(t.fees))}
+    ${stat('Extra shipping you paid', money(t.shipOut), 'out of pocket, beyond what buyers paid')}
+    ${stat('Avg days to sell', t.soldCount ? t.avgDays.toFixed(1) : '–')}
+  </div>
+  <div class="card"><h2>Profit by month</h2>${chart()}</div>
+  <div class="card"><h2>Stale inventory <span class="muted" style="font-weight:400">(unsold for more than ${S.settings.staleDays} days)</span></h2>
+    ${stale.length ? `<div class="tablewrap"><table><tr><th>Item</th><th class="n">Cost</th><th class="n">Days held</th><th></th></tr>
+      ${stale.map(i => `<tr><td>${esc(i.name)}</td><td class="n">${money(basis(i))}</td><td class="n">${daysBetween(i.buyDate, today())}</td><td class="n"><button class="ghost small" data-act="sell" data-id="${i.id}">Sell</button></td></tr>`).join('')}
+    </table></div>` : '<div class="empty">Nothing stale. Everything is moving.</div>'}
+  </div>`;
+}
+
+function chart(){
+  const by = {};
+  for (const it of S.items) if (it.status === 'sold' && it.sale) { const k = it.sale.date.slice(0, 7); by[k] = (by[k] || 0) + itemProfit(it); }
+  const keys = Object.keys(by).sort().slice(-12);
+  if (!keys.length) return '<div class="empty">Sell something and your monthly profit shows up here.</div>';
+  const vals = keys.map(k => by[k]);
+  const max = Math.max(0, ...vals), min = Math.min(0, ...vals), range = (max - min) || 1;
+  const W = 640, H = 230, top = 24, bot = 30, ch = H - top - bot, bw = Math.min(46, (W - 20) / keys.length - 10);
+  const y = v => top + (max - v) / range * ch;
+  const step = (W - 20) / keys.length;
+  let out = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Monthly profit"><line x1="10" x2="${W - 10}" y1="${y(0)}" y2="${y(0)}"/>`;
+  keys.forEach((k, i) => {
+    const v = vals[i], x = 10 + i * step + (step - bw) / 2, y0 = y(0), y1 = y(v);
+    const [yy, mm] = k.split('-');
+    out += `<rect class="${v >= 0 ? 'bpos' : 'bneg'}" x="${x}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" rx="2"/>`;
+    out += `<text x="${x + bw / 2}" y="${v >= 0 ? y1 - 5 : y1 + 13}" text-anchor="middle">${money(v).replace('.00', '')}</text>`;
+    out += `<text x="${x + bw / 2}" y="${H - 10}" text-anchor="middle">${new Date(+yy, +mm - 1, 1).toLocaleString('en-US', {month:'short'})} ${yy.slice(2)}</text>`;
+  });
+  return out + '</svg>';
+}
+
+function viewInv(){
+  return `<div class="toolbar">
+    <button class="primary" data-act="add-item">+ Add item</button>
+    <select id="fStatus">${[['stock','In stock'],['sold','Sold'],['traded','Traded away'],['all','All']].map(([k, l]) => `<option value="${k}" ${invFilter.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <input id="fQ" type="search" placeholder="Search name, category, source" value="${esc(invFilter.q)}">
+  </div><div class="card" id="invTable">${invTable()}</div>`;
+}
+function invTable(){
+  const q = invFilter.q.toLowerCase();
+  const rows = S.items.filter(i => (invFilter.status === 'all' || i.status === invFilter.status) &&
+    (!q || [i.name, i.category, i.source, i.notes].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => b.buyDate.localeCompare(a.buyDate));
+  if (!rows.length) return '<div class="empty">No items here yet.</div>';
+  return `<div class="tablewrap"><table><tr><th>Item</th><th>Acquired</th><th class="n">Cost</th><th>Status</th><th class="n">Net sale</th><th class="n">Profit</th><th></th></tr>
+  ${rows.map(i => {
+    const age = daysBetween(i.buyDate, today());
+    let status = '';
+    if (i.status === 'stock') status = `<span class="tag ${age > S.settings.staleDays ? 'stale' : ''}">${age}d in stock</span>`;
+    else if (i.status === 'sold') status = `<span class="tag">sold ${esc(i.sale.date)} · ${esc(i.sale.platform)}</span>`;
+    else status = '<span class="tag">traded away</span>';
+    const sold = i.status === 'sold';
+    return `<tr><td>${esc(i.name)}<div class="muted" style="font-size:12px">${[i.category, i.source, i.acquiredVia === 'trade' ? 'from trade' : ''].filter(Boolean).map(esc).join(' · ')}</div></td>
+      <td>${esc(i.buyDate)}</td><td class="n">${money(basis(i))}</td><td>${status}</td>
+      <td class="n">${sold ? money(saleNet(i.sale)) : ''}</td>
+      <td class="n ${sold ? cls(itemProfit(i)) : ''}">${sold ? money(itemProfit(i)) : ''}</td>
+      <td class="n">
+        ${i.status !== 'traded' ? `<button class="ghost small" data-act="sell" data-id="${i.id}">${sold ? 'Edit sale' : 'Sell'}</button>` : ''}
+        <button class="ghost small" data-act="edit-item" data-id="${i.id}">Edit</button>
+        <button class="ghost small danger" data-act="del-item" data-id="${i.id}">Delete</button></td></tr>`;
+  }).join('')}</table></div>`;
+}
+
+function viewTrades(){
+  const name = id => (S.items.find(i => i.id === id) || {name:'(deleted)'}).name;
+  const rows = [...S.trades].sort((a, b) => b.date.localeCompare(a.date));
+  return `<div class="toolbar"><button class="primary" data-act="new-trade">+ Log trade</button></div>
+  <div class="card">${rows.length ? `<div class="tablewrap"><table><tr><th>Date</th><th>You gave</th><th>You got</th><th class="n">Cash paid</th><th class="n">Cash received</th><th class="n">Extra costs</th><th></th></tr>
+  ${rows.map(t => `<tr><td>${esc(t.date)}</td><td>${t.outIds.map(i => esc(name(i))).join('<br>')}</td><td>${t.inIds.map(i => esc(name(i))).join('<br>')}</td>
+   <td class="n">${money(t.cashPaid)}</td><td class="n">${money(t.cashReceived)}</td><td class="n">${money(t.extra)}</td>
+   <td class="n"><button class="ghost small danger" data-act="del-trade" data-id="${t.id}">Undo</button></td></tr>`).join('')}</table></div>` : '<div class="empty">No trades logged.</div>'}
+  <p class="muted" style="font-size:13px;margin:10px 0 0">Profit on a trade is counted when you sell what you got. The cost of the items you gave up (plus cash you added, minus cash you received) becomes the cost of the new items.</p></div>`;
+}
+
+function viewSettings(){
+  const c = gh.cfg(), s = S.settings;
+  return `<div class="card"><h2>Fees and alerts</h2>
+    <div class="two"><label>HopUp fee (% of item price + shipping)<input id="sFee" type="number" step="0.1" min="0" value="${s.feePct}"></label>
+    <label>Stale after (days)<input id="sStale" type="number" min="1" value="${s.staleDays}"></label></div>
+    <button class="primary" data-act="save-settings">Save</button></div>
+  <div class="card"><h2>GitHub sync</h2>
+    <p class="muted" style="margin-top:0">Use a <b>private</b> repo for your data and a fine-grained token limited to that repo (Repository permissions → Contents: Read and write). The token stays in this browser only and is never written to your data file.</p>
+    <div class="two"><label>Repo owner (your username)<input id="gOwner" value="${esc(c.owner)}" autocomplete="off"></label>
+    <label>Repo name<input id="gRepo" value="${esc(c.repo)}" autocomplete="off"></label></div>
+    <div class="two"><label>Branch<input id="gBranch" value="${esc(c.branch || 'main')}"></label>
+    <label>File path<input id="gPath" value="${esc(c.path || 'data.json')}"></label></div>
+    <label>Token<input id="gToken" type="password" value="${esc(c.token)}" autocomplete="off"></label>
+    <div class="row"><button class="primary" data-act="save-gh">Save and pull</button><button class="ghost" data-act="pull">Pull now</button><button class="ghost" data-act="push">Push now</button></div></div>
+  <div class="card"><h2>Backup</h2><div class="row"><button class="ghost" data-act="export">Download backup (JSON)</button>
+    <label class="btn" style="margin:0;display:inline-block;cursor:pointer;background:none;color:var(--ink);border:1px solid var(--line)">Import backup<input type="file" id="importFile" accept="application/json" hidden></label></div></div>`;
+}
+
+/* ---------- dialogs ---------- */
+const dlg = $('#dlg');
+const openDlg = h => { dlg.innerHTML = h; dlg.showModal(); };
+const closeDlg = () => dlg.close();
+const val = (f, n) => f.elements[n] ? f.elements[n].value : '';
+
+function itemForm(id){
+  const it = id ? S.items.find(x => x.id === id) : {buyDate:today(), acquiredVia:'purchase'};
+  const trade = it.acquiredVia === 'trade';
+  const cats = [...new Set(S.items.map(i => i.category).filter(Boolean))];
+  openDlg(`<form data-form="item" data-id="${id || ''}"><h2>${id ? 'Edit item' : 'Add item'}</h2>
+    <label>Name<input name="name" required value="${esc(it.name)}"></label>
+    <div class="two"><label>Category<input name="category" list="cats" value="${esc(it.category)}"><datalist id="cats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+    <label>Where you bought it<input name="source" value="${esc(it.source)}"></label></div>
+    <label>Date acquired<input type="date" name="buyDate" required value="${esc(it.buyDate)}"></label>
+    ${trade ? `<label>Cost basis ($)<input type="number" step="0.01" name="tradeBasis" value="${num(it.tradeBasis)}"></label>` :
+      `<div class="two"><label>Price paid ($)<input type="number" step="0.01" min="0" name="buyPrice" required value="${it.buyPrice ?? ''}"></label>
+      <label>Shipping / tax paid ($)<input type="number" step="0.01" min="0" name="buyShip" value="${it.buyShip ?? 0}"></label></div>`}
+    <label>Notes<textarea name="notes" rows="2">${esc(it.notes)}</textarea></label>
+    <div class="row"><button class="primary" type="submit">Save item</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+}
+
+function sellForm(id){
+  const it = S.items.find(x => x.id === id), s = it.sale, pct = num(S.settings.feePct);
+  const d = s || {date:today(), platform:'HopUp', price:'', shipCharged:0, fee:0, shipCost:0};
+  openDlg(`<form data-form="sell" data-id="${id}"><h2>${s ? 'Edit sale' : 'Sell'}: ${esc(it.name)}</h2>
+    <div class="two"><label>Sale date<input type="date" name="date" required value="${esc(d.date)}"></label>
+    <label>Platform<select name="platform">${PLATFORMS.map(p => `<option ${p === d.platform ? 'selected' : ''}>${p}</option>`).join('')}</select></label></div>
+    <div class="two"><label>Item price ($)<input type="number" step="0.01" min="0" name="price" required value="${d.price}"></label>
+    <label>Shipping the buyer paid ($)<input type="number" step="0.01" min="0" name="shipCharged" value="${d.shipCharged}"></label></div>
+    <div class="two"><label>Platform fee ($)<input type="number" step="0.01" min="0" name="fee" value="${d.fee}" data-dirty="${s ? 1 : 0}"></label>
+    <label>Extra shipping you paid ($)<input type="number" step="0.01" min="0" name="shipCost" value="${d.shipCost}"></label></div>
+    <p class="muted" style="font-size:12px;margin-top:-4px">The buyer's shipping goes straight to the HopUp label, so it isn't your money. It only raises the fee: HopUp fee fills in as ${pct}% of item price + shipping (editable). Enter extra shipping only if you paid part of the label yourself.</p>
+    <div class="preview" id="sellPreview"></div>
+    <div class="row"><button class="primary" type="submit">Save sale</button>${s ? `<button type="button" class="ghost danger" data-act="unsell" data-id="${id}">Mark back in stock</button>` : ''}<button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+  updateSell($('form[data-form=sell]'));
+}
+function updateSell(f, changed){
+  const pct = num(S.settings.feePct);
+  const price = num(val(f, 'price')), ship = num(val(f, 'shipCharged'));
+  if (changed === 'fee') f.elements.fee.dataset.dirty = 1;
+  if (f.elements.fee.dataset.dirty !== '1') f.elements.fee.value = (val(f, 'platform') === 'HopUp' ? (price + ship) * pct / 100 : 0).toFixed(2);
+  const it = S.items.find(x => x.id === f.dataset.id);
+  const net = price - num(val(f, 'fee')) - num(val(f, 'shipCost')), p = net - basis(it);
+  $('#sellPreview').innerHTML = `You keep <b>${money(net)}</b> · cost ${money(basis(it))} · profit <b class="${cls(p)}">${money(p)}</b>`;
+}
+
+function tradeForm(){
+  const stock = S.items.filter(i => i.status === 'stock');
+  openDlg(`<form data-form="trade"><h2>Log trade</h2>
+    <label>Date<input type="date" name="date" required value="${today()}"></label>
+    <fieldset><legend>Items you gave up</legend>${stock.length ? stock.map(i => `<label class="chk"><input type="checkbox" name="out" value="${i.id}" data-basis="${basis(i)}"> ${esc(i.name)} <span class="muted">(cost ${money(basis(i))})</span></label>`).join('') : '<p class="muted">No items in stock.</p>'}</fieldset>
+    <fieldset><legend>Items you got</legend><div id="inRows"></div><button type="button" class="ghost small" data-act="add-in-row">+ Add item</button></fieldset>
+    <div class="two"><label>Cash you paid ($)<input type="number" step="0.01" min="0" name="cashPaid" value="0"></label>
+    <label>Cash you received ($)<input type="number" step="0.01" min="0" name="cashReceived" value="0"></label></div>
+    <label>Extra costs: shipping, fees ($)<input type="number" step="0.01" min="0" name="extra" value="0"></label>
+    <div class="preview" id="tradePreview"></div>
+    <div class="row"><button class="primary" type="submit">Save trade</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+  addInRow(); updateTrade();
+}
+function addInRow(){
+  $('#inRows').insertAdjacentHTML('beforeend', `<div class="inrow"><input name="inName" placeholder="Item name" required><input name="inValue" type="number" step="0.01" min="0" placeholder="Est. value $"><button type="button" class="ghost small" data-act="rm-in-row">✕</button></div>`);
+}
+function tradeBasisTotal(f){
+  const out = [...f.querySelectorAll('input[name=out]:checked')].reduce((a, c) => a + num(c.dataset.basis), 0);
+  return out + num(val(f, 'cashPaid')) - num(val(f, 'cashReceived')) + num(val(f, 'extra'));
+}
+function updateTrade(){ const f = $('form[data-form=trade]'); if (f) $('#tradePreview').innerHTML = `Cost carried to the new items: <b>${money(tradeBasisTotal(f))}</b>, split by estimated value (evenly if blank).`; }
+
+/* ---------- form handlers ---------- */
+const handlers = {
+  item(f){
+    const id = f.dataset.id;
+    const it = id ? S.items.find(x => x.id === id) : {id:uid(), status:'stock', acquiredVia:'purchase'};
+    it.name = val(f, 'name').trim(); it.category = val(f, 'category').trim(); it.source = val(f, 'source').trim();
+    it.buyDate = val(f, 'buyDate'); it.notes = val(f, 'notes').trim();
+    if (it.acquiredVia === 'trade') it.tradeBasis = num(val(f, 'tradeBasis'));
+    else { it.buyPrice = num(val(f, 'buyPrice')); it.buyShip = num(val(f, 'buyShip')); }
+    if (!id) S.items.push(it);
+    closeDlg(); save();
+  },
+  sell(f){
+    const it = S.items.find(x => x.id === f.dataset.id);
+    it.status = 'sold';
+    it.sale = {date:val(f, 'date'), platform:val(f, 'platform'), price:num(val(f, 'price')), shipCharged:num(val(f, 'shipCharged')), fee:num(val(f, 'fee')), shipCost:num(val(f, 'shipCost'))};
+    closeDlg(); save();
+  },
+  trade(f){
+    const outIds = [...f.querySelectorAll('input[name=out]:checked')].map(c => c.value);
+    if (!outIds.length) { alert('Pick at least one item you gave up.'); return; }
+    const names = [...f.querySelectorAll('input[name=inName]')].map(i => i.value.trim());
+    const vals = [...f.querySelectorAll('input[name=inValue]')].map(i => num(i.value));
+    const total = tradeBasisTotal(f), vsum = vals.reduce((a, b) => a + b, 0), tid = uid(), date = val(f, 'date');
+    const inIds = names.map((n, i) => {
+      const share = vsum > 0 ? vals[i] / vsum : 1 / names.length;
+      const it = {id:uid(), name:n, category:'', source:'Trade', buyDate:date, status:'stock', acquiredVia:'trade', tradeBasis:+(total * share).toFixed(2), tradeId:tid, notes:''};
+      S.items.push(it); return it.id;
+    });
+    outIds.forEach(id => { const it = S.items.find(x => x.id === id); it.status = 'traded'; it.tradeId = tid; });
+    S.trades.push({id:tid, date, outIds, inIds, cashPaid:num(val(f, 'cashPaid')), cashReceived:num(val(f, 'cashReceived')), extra:num(val(f, 'extra'))});
+    closeDlg(); save();
+  }
+};
+
+/* ---------- events ---------- */
+document.addEventListener('submit', e => { const f = e.target.closest('[data-form]'); if (f) { e.preventDefault(); handlers[f.dataset.form](f); } });
+document.addEventListener('input', e => {
+  const f = e.target.closest('form[data-form=sell]'); if (f) updateSell(f, e.target.name);
+  if (e.target.closest('form[data-form=trade]')) updateTrade();
+  if (e.target.id === 'fQ') { invFilter.q = e.target.value; $('#invTable').innerHTML = invTable(); }
+});
+document.addEventListener('change', e => {
+  const f = e.target.closest('form[data-form=sell]'); if (f) updateSell(f, e.target.name === 'platform' ? '' : e.target.name);
+  if (e.target.closest('form[data-form=trade]')) updateTrade();
+  if (e.target.id === 'fStatus') { invFilter.status = e.target.value; $('#invTable').innerHTML = invTable(); }
+  if (e.target.id === 'importFile') importFile(e.target.files[0]);
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = b.dataset.id, a = b.dataset.act;
+  if (a === 'tab') { view = b.dataset.v; render(); }
+  else if (a === 'add-item') itemForm();
+  else if (a === 'edit-item') itemForm(id);
+  else if (a === 'sell') sellForm(id);
+  else if (a === 'unsell') { const it = S.items.find(x => x.id === id); it.status = 'stock'; delete it.sale; closeDlg(); save(); }
+  else if (a === 'del-item') {
+    const it = S.items.find(x => x.id === id);
+    if (it.status === 'traded') return alert('This item was traded away. Undo that trade first.');
+    if (it.acquiredVia === 'trade') return alert('This item came from a trade. Undo the trade on the Trades tab instead.');
+    if (confirm('Delete "' + it.name + '"? This changes your totals.')) { S.items = S.items.filter(x => x.id !== id); save(); }
+  }
+  else if (a === 'new-trade') tradeForm();
+  else if (a === 'add-in-row') addInRow();
+  else if (a === 'rm-in-row') { if (document.querySelectorAll('.inrow').length > 1) { b.closest('.inrow').remove(); updateTrade(); } }
+  else if (a === 'del-trade') {
+    const t = S.trades.find(x => x.id === id);
+    const got = t.inIds.map(i => S.items.find(x => x.id === i)).filter(Boolean);
+    if (got.some(i => i.status !== 'stock')) return alert('Something you got in this trade has already been sold or traded. Undo that first.');
+    if (!confirm('Undo this trade? Items you gave up go back in stock and the items you got are removed.')) return;
+    S.items = S.items.filter(x => !t.inIds.includes(x.id));
+    t.outIds.forEach(i => { const it = S.items.find(x => x.id === i); if (it) { it.status = 'stock'; delete it.tradeId; } });
+    S.trades = S.trades.filter(x => x.id !== id); save();
+  }
+  else if (a === 'dlg-close') closeDlg();
+  else if (a === 'save-settings') { S.settings.feePct = num($('#sFee').value); S.settings.staleDays = Math.max(1, num($('#sStale').value) || 30); save(); }
+  else if (a === 'save-gh') { saveGh(); pull(); }
+  else if (a === 'pull') { saveGh(); pull(); }
+  else if (a === 'push') { saveGh(); if (!sha) {} push(); }
+  else if (a === 'export') {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(S, null, 2)], {type:'application/json'}));
+    const l = document.createElement('a'); l.href = url; l.download = 'airsoft-tracker-backup-' + today() + '.json'; l.click(); URL.revokeObjectURL(url);
+  }
+});
+function saveGh(){
+  localStorage.setItem('ag_cfg', JSON.stringify({owner:$('#gOwner').value.trim(), repo:$('#gRepo').value.trim(), branch:$('#gBranch').value.trim() || 'main', path:$('#gPath').value.trim() || 'data.json', token:$('#gToken').value.trim()}));
+}
+function importFile(file){
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => { try { const d = normalize(JSON.parse(r.result)); if (confirm('Replace everything in the tracker with this backup?')) { S = d; save(); } } catch { alert('That file is not a valid backup.'); } };
+  r.readAsText(file);
+}
+
+/* ---------- start ---------- */
+render();
+if (gh.ok()) pull(); else setStatus('Saved in this browser only. Add GitHub details in Settings to sync.');
+</script>
+</body>
+</html>
