@@ -4,6 +4,85 @@
     "feePct": 10,
     "staleDays": 30
   },
-  "items": [],
+  "items": [
+    {
+      "id": "cacwhbhmxns0bnl",
+      "name": "BBTac M62 Spring Sniper",
+      "category": "",
+      "source": "Local",
+      "buyDate": "2026-11-10",
+      "buyPrice": 30,
+      "buyShip": 0,
+      "status": "stock",
+      "acquiredVia": "purchase",
+      "lotId": "y8vvi9pmxns0bnl",
+      "notes": ""
+    },
+    {
+      "id": "pgtit80mxns0bnl",
+      "name": "War Inc. KG-9 Spring Pistol",
+      "category": "",
+      "source": "Local",
+      "buyDate": "2026-11-10",
+      "buyPrice": 5,
+      "buyShip": 0,
+      "status": "stock",
+      "acquiredVia": "purchase",
+      "lotId": "y8vvi9pmxns0bnl",
+      "notes": ""
+    },
+    {
+      "id": "jm990mfmxns0bnl",
+      "name": "Metal Auto-Resetting Target",
+      "category": "",
+      "source": "Local",
+      "buyDate": "2026-11-10",
+      "buyPrice": 5,
+      "buyShip": 0,
+      "status": "stock",
+      "acquiredVia": "purchase",
+      "lotId": "y8vvi9pmxns0bnl",
+      "notes": ""
+    },
+    {
+      "id": "fmclsmrmxns0bnl",
+      "name": "Padded Full Face Mask",
+      "category": "",
+      "source": "Local",
+      "buyDate": "2026-11-10",
+      "buyPrice": 5,
+      "buyShip": 0,
+      "status": "stock",
+      "acquiredVia": "purchase",
+      "lotId": "y8vvi9pmxns0bnl",
+      "notes": ""
+    },
+    {
+      "id": "p4ienrlmxns0bnl",
+      "name": "Padded Goggles",
+      "category": "",
+      "source": "Local",
+      "buyDate": "2026-11-10",
+      "buyPrice": 2.5,
+      "buyShip": 0,
+      "status": "stock",
+      "acquiredVia": "purchase",
+      "lotId": "y8vvi9pmxns0bnl",
+      "notes": ""
+    },
+    {
+      "id": "clgcdtnmxns0bnl",
+      "name": "Steel Mouth Mesh",
+      "category": "",
+      "source": "Local",
+      "buyDate": "2026-11-10",
+      "buyPrice": 2.5,
+      "buyShip": 0,
+      "status": "stock",
+      "acquiredVia": "purchase",
+      "lotId": "y8vvi9pmxns0bnl",
+      "notes": ""
+    }
+  ],
   "trades": []
 }
