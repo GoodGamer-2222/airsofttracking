@@ -94,32 +94,6 @@
       "notes": "Leaky mag, non-resetting the trigger, malfunctioning safety.",
       "buyPrice": 30,
       "buyShip": 24
-    },
-    {
-      "id": "uyobcykmxnsfa65",
-      "name": "Galaxy ZM61",
-      "category": "",
-      "source": "HopUp",
-      "buyDate": "2026-12-01",
-      "buyPrice": 16.67,
-      "buyShip": 0,
-      "status": "stock",
-      "acquiredVia": "purchase",
-      "lotId": "zuhzpuxmxnsfa65",
-      "notes": ""
-    },
-    {
-      "id": "b2tkzccmxnsfa65",
-      "name": "Swiss Arms PT92",
-      "category": "",
-      "source": "HopUp",
-      "buyDate": "2026-12-01",
-      "buyPrice": 16.66,
-      "buyShip": 0,
-      "status": "stock",
-      "acquiredVia": "purchase",
-      "lotId": "zuhzpuxmxnsfa65",
-      "notes": ""
     }
   ],
   "trades": []
