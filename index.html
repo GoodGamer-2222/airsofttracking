@@ -239,6 +239,7 @@ function chart(){
 function viewInv(){
   return `<div class="toolbar">
     <button class="primary" data-act="add-item">+ Add item</button>
+    <button class="ghost" data-act="add-lot">+ Add lot</button>
     <select id="fStatus">${[['stock','In stock'],['sold','Sold'],['traded','Traded away'],['all','All']].map(([k, l]) => `<option value="${k}" ${invFilter.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <input id="fQ" type="search" placeholder="Search name, category, source" value="${esc(invFilter.q)}">
   </div><div class="card" id="invTable">${invTable()}</div>`;
@@ -257,7 +258,7 @@ function invTable(){
     else if (i.status === 'sold') status = `<span class="tag">sold ${esc(i.sale.date)} · ${esc(i.sale.platform)}</span>`;
     else status = '<span class="tag">traded away</span>';
     const sold = i.status === 'sold';
-    return `<tr><td>${esc(i.name)}<div class="muted" style="font-size:12px">${[i.category, i.source, i.acquiredVia === 'trade' ? 'from trade' : ''].filter(Boolean).map(esc).join(' · ')}</div></td>
+    return `<tr><td>${esc(i.name)}<div class="muted" style="font-size:12px">${[i.category, i.source, i.acquiredVia === 'trade' ? 'from trade' : '', i.lotId ? 'from lot' : ''].filter(Boolean).map(esc).join(' · ')}</div></td>
       <td>${esc(i.buyDate)}</td><td class="n">${money(basis(i))}</td><td>${status}</td>
       <td class="n">${sold ? money(saleNet(i.sale)) : ''}</td>
       <td class="n ${sold ? cls(itemProfit(i)) : ''}">${sold ? money(itemProfit(i)) : ''}</td>
@@ -344,6 +345,24 @@ function updateSell(f, changed){
   $('#sellPreview').innerHTML = `You keep <b>${money(net)}</b> · cost ${money(basis(it))} · profit <b class="${cls(p)}">${money(p)}</b>`;
 }
 
+function lotForm(){
+  openDlg(`<form data-form="lot"><h2>Add lot</h2>
+    <p class="muted" style="margin-top:0;font-size:13px">One purchase, several items. The total cost is split across the items by estimated value (evenly if you leave the values blank).</p>
+    <div class="two"><label>Date acquired<input type="date" name="date" required value="${today()}"></label>
+    <label>Where you bought it<input name="source"></label></div>
+    <div class="two"><label>Total price paid ($)<input type="number" step="0.01" min="0" name="lotPrice" required></label>
+    <label>Shipping / tax paid ($)<input type="number" step="0.01" min="0" name="lotShip" value="0"></label></div>
+    <fieldset><legend>Items in the lot</legend><div id="inRows"></div><button type="button" class="ghost small" data-act="add-in-row">+ Add item</button></fieldset>
+    <div class="preview" id="lotPreview"></div>
+    <div class="row"><button class="primary" type="submit">Save lot</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+  addInRow(); addInRow(); updateLot();
+}
+function updateLot(){
+  const f = $('form[data-form=lot]'); if (!f) return;
+  const n = f.querySelectorAll('.inrow').length, total = num(val(f, 'lotPrice')) + num(val(f, 'lotShip'));
+  $('#lotPreview').innerHTML = `Total cost <b>${money(total)}</b> across ${n} item${n === 1 ? '' : 's'}` + (n ? ` (about ${money(total / n)} each if split evenly)` : '');
+}
+
 function tradeForm(){
   const stock = S.items.filter(i => i.status === 'stock');
   openDlg(`<form data-form="trade"><h2>Log trade</h2>
@@ -384,6 +403,20 @@ const handlers = {
     it.sale = {date:val(f, 'date'), platform:val(f, 'platform'), price:num(val(f, 'price')), shipCharged:num(val(f, 'shipCharged')), fee:num(val(f, 'fee')), shipCost:num(val(f, 'shipCost'))};
     closeDlg(); save();
   },
+  lot(f){
+    const names = [...f.querySelectorAll('input[name=inName]')].map(i => i.value.trim());
+    const vals = [...f.querySelectorAll('input[name=inValue]')].map(i => num(i.value));
+    const price = num(val(f, 'lotPrice')), ship = num(val(f, 'lotShip')), vsum = vals.reduce((a, b) => a + b, 0);
+    const lid = uid(); let usedP = 0, usedS = 0;
+    names.forEach((n, i) => {
+      const last = i === names.length - 1, share = vsum > 0 ? vals[i] / vsum : 1 / names.length;
+      const bp = last ? +(price - usedP).toFixed(2) : +(price * share).toFixed(2);
+      const bs = last ? +(ship - usedS).toFixed(2) : +(ship * share).toFixed(2);
+      usedP += bp; usedS += bs;
+      S.items.push({id:uid(), name:n, category:'', source:val(f, 'source').trim(), buyDate:val(f, 'date'), buyPrice:bp, buyShip:bs, status:'stock', acquiredVia:'purchase', lotId:lid, notes:''});
+    });
+    closeDlg(); save();
+  },
   trade(f){
     const outIds = [...f.querySelectorAll('input[name=out]:checked')].map(c => c.value);
     if (!outIds.length) { alert('Pick at least one item you gave up.'); return; }
@@ -406,6 +439,7 @@ document.addEventListener('submit', e => { const f = e.target.closest('[data-for
 document.addEventListener('input', e => {
   const f = e.target.closest('form[data-form=sell]'); if (f) updateSell(f, e.target.name);
   if (e.target.closest('form[data-form=trade]')) updateTrade();
+  if (e.target.closest('form[data-form=lot]')) updateLot();
   if (e.target.id === 'fQ') { invFilter.q = e.target.value; $('#invTable').innerHTML = invTable(); }
 });
 document.addEventListener('change', e => {
@@ -420,6 +454,7 @@ document.addEventListener('click', e => {
   if (a === 'tab') { view = b.dataset.v; render(); }
   else if (a === 'add-item') itemForm();
   else if (a === 'edit-item') itemForm(id);
+  else if (a === 'add-lot') lotForm();
   else if (a === 'sell') sellForm(id);
   else if (a === 'unsell') { const it = S.items.find(x => x.id === id); it.status = 'stock'; delete it.sale; closeDlg(); save(); }
   else if (a === 'del-item') {
@@ -429,8 +464,8 @@ document.addEventListener('click', e => {
     if (confirm('Delete "' + it.name + '"? This changes your totals.')) { S.items = S.items.filter(x => x.id !== id); save(); }
   }
   else if (a === 'new-trade') tradeForm();
-  else if (a === 'add-in-row') addInRow();
-  else if (a === 'rm-in-row') { if (document.querySelectorAll('.inrow').length > 1) { b.closest('.inrow').remove(); updateTrade(); } }
+  else if (a === 'add-in-row') { addInRow(); updateLot(); }
+  else if (a === 'rm-in-row') { if (document.querySelectorAll('.inrow').length > 1) { b.closest('.inrow').remove(); updateTrade(); updateLot(); } }
   else if (a === 'del-trade') {
     const t = S.trades.find(x => x.id === id);
     const got = t.inIds.map(i => S.items.find(x => x.id === i)).filter(Boolean);
