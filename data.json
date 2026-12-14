@@ -96,19 +96,6 @@
       "buyShip": 24
     },
     {
-      "id": "l0ujr17mxnsfa65",
-      "name": "UK Arms M0681D",
-      "category": "",
-      "source": "HopUp",
-      "buyDate": "2026-12-01",
-      "buyPrice": 16.67,
-      "buyShip": 0,
-      "status": "stock",
-      "acquiredVia": "purchase",
-      "lotId": "zuhzpuxmxnsfa65",
-      "notes": ""
-    },
-    {
       "id": "uyobcykmxnsfa65",
       "name": "Galaxy ZM61",
       "category": "",
