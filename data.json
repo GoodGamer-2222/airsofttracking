@@ -4,19 +4,6 @@
     "feePct": 10,
     "staleDays": 30
   },
-  "items": [
-    {
-      "id": "ud3w77wmxnrrh4v",
-      "status": "stock",
-      "acquiredVia": "purchase",
-      "name": "BBTac M62 Bolt Action Spring Sniper",
-      "category": "Sniper",
-      "source": "Local",
-      "buyDate": "2026-11-10",
-      "notes": "This is part of a lot.",
-      "buyPrice": 35,
-      "buyShip": 0
-    }
-  ],
+  "items": [],
   "trades": []
 }
