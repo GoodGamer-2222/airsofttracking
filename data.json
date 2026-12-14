@@ -82,6 +82,18 @@
       "acquiredVia": "purchase",
       "lotId": "y8vvi9pmxns0bnl",
       "notes": ""
+    },
+    {
+      "id": "byp46fxmxns4lzr",
+      "status": "stock",
+      "acquiredVia": "purchase",
+      "name": "Boneyard Tokyo Marui M92F GBB",
+      "category": "GBB",
+      "source": "HopUp",
+      "buyDate": "2026-11-20",
+      "notes": "Leaky mag, non-resetting the trigger, malfunctioning safety.",
+      "buyPrice": 30,
+      "buyShip": 24
     }
   ],
   "trades": []
