@@ -59,6 +59,8 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .tag{display:inline-block;border-radius:10px;padding:1px 8px;font-size:12px;border:1px solid var(--line)}
 .tag.stale{background:var(--warnbg);color:var(--warn);border-color:var(--warn)}
 .preview{background:var(--bg);border-radius:6px;padding:8px 10px;margin-bottom:12px;font-size:14px}
+img.thumb{width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:pointer;display:block}
+img.thumb.big{width:120px;height:120px;cursor:default;margin-bottom:6px}
 svg text{fill:var(--muted);font-size:11px} svg .bpos{fill:var(--pos)} svg .bneg{fill:var(--neg)} svg line{stroke:var(--line)}
 .empty{padding:18px;text-align:center;color:var(--muted)}
 </style>
@@ -113,7 +115,8 @@ const itemProfit = it => saleNet(it.sale) - basis(it);
 const gh = {
   cfg(){ return JSON.parse(localStorage.getItem('ag_cfg') || '{}'); },
   ok(){ const c = this.cfg(); return !!(c.owner && c.repo && c.token); },
-  url(){ const c = this.cfg(); return `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/` + (c.path || 'data.json').split('/').map(encodeURIComponent).join('/'); },
+  urlFor(path){ const c = this.cfg(); return `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/` + path.split('/').map(encodeURIComponent).join('/'); },
+  url(){ return this.urlFor(this.cfg().path || 'data.json'); },
   headers(){ return {Authorization:'Bearer ' + this.cfg().token, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28'}; }
 };
 function setStatus(t, kind){ const el = $('#status'); el.textContent = t; el.className = kind || ''; }
@@ -159,6 +162,40 @@ function save(){
   dirty = true; persistLocal(); render();
   if (gh.ok()) { setStatus('Unsynced changes…', 'warn'); clearTimeout(pushTimer); pushTimer = setTimeout(push, 1200); }
   else setStatus('Saved in this browser only. Add GitHub details in Settings to sync.');
+}
+
+/* ---------- photos ---------- */
+let pendingPhoto = null;
+const photoUrl = path => { const c = gh.cfg(); return gh.ok() && path ? `https://raw.githubusercontent.com/${c.owner}/${c.repo}/${c.branch || 'main'}/${path}` : ''; };
+function resizeImage(file, max = 800){
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const sc = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      c.toBlob(b => b ? res(b) : rej(new Error('Could not resize the image')), 'image/jpeg', 0.8);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Could not read that image')); };
+    img.src = url;
+  });
+}
+const blobToDataUrl = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+async function uploadPhoto(b64){
+  const c = gh.cfg(), path = 'photos/' + uid() + '.jpg';
+  const r = await fetch(gh.urlFor(path), {method:'PUT', headers:Object.assign({'Content-Type':'application/json'}, gh.headers()), body:JSON.stringify({message:'Add photo', content:b64, branch:c.branch || 'main'})});
+  if (!r.ok) throw new Error('GitHub error ' + r.status);
+  return path;
+}
+async function deletePhoto(path){
+  if (!path || !gh.ok()) return;
+  try {
+    const c = gh.cfg(), u = gh.urlFor(path), br = c.branch || 'main';
+    const g = await fetch(u + '?ref=' + encodeURIComponent(br), {headers:gh.headers(), cache:'no-store'});
+    if (!g.ok) return;
+    const j = await g.json();
+    await fetch(u, {method:'DELETE', headers:Object.assign({'Content-Type':'application/json'}, gh.headers()), body:JSON.stringify({message:'Remove photo', sha:j.sha, branch:br})});
+  } catch (e) { /* best effort */ }
 }
 
 /* ---------- stats ---------- */
@@ -250,7 +287,7 @@ function invTable(){
     (!q || [i.name, i.category, i.source, i.notes].join(' ').toLowerCase().includes(q)))
     .sort((a, b) => b.buyDate.localeCompare(a.buyDate));
   if (!rows.length) return '<div class="empty">No items here yet.</div>';
-  return `<div class="tablewrap"><table><tr><th>Item</th><th>Acquired</th><th class="n">Cost</th><th>Status</th><th class="n">Net sale</th><th class="n">Profit</th><th></th></tr>
+  return `<div class="tablewrap"><table><tr><th></th><th>Item</th><th>Acquired</th><th class="n">Cost</th><th>Status</th><th class="n">Net sale</th><th class="n">Profit</th><th></th></tr>
   ${rows.map(i => {
     const age = daysBetween(i.buyDate, today());
     let status = '';
@@ -258,7 +295,7 @@ function invTable(){
     else if (i.status === 'sold') status = `<span class="tag">sold ${esc(i.sale.date)} · ${esc(i.sale.platform)}</span>`;
     else status = '<span class="tag">traded away</span>';
     const sold = i.status === 'sold';
-    return `<tr><td>${esc(i.name)}<div class="muted" style="font-size:12px">${[i.category, i.source, i.acquiredVia === 'trade' ? 'from trade' : '', i.lotId ? 'from lot' : ''].filter(Boolean).map(esc).join(' · ')}</div></td>
+    return `<tr><td>${i.photo && gh.ok() ? `<img class="thumb" loading="lazy" src="${esc(photoUrl(i.photo))}" alt="" data-act="view-photo" data-id="${i.id}">` : ''}</td><td>${esc(i.name)}<div class="muted" style="font-size:12px">${[i.category, i.source, i.acquiredVia === 'trade' ? 'from trade' : '', i.lotId ? 'from lot' : ''].filter(Boolean).map(esc).join(' · ')}</div></td>
       <td>${esc(i.buyDate)}</td><td class="n">${money(basis(i))}</td><td>${status}</td>
       <td class="n">${sold ? money(saleNet(i.sale)) : ''}</td>
       <td class="n ${sold ? cls(itemProfit(i)) : ''}">${sold ? money(itemProfit(i)) : ''}</td>
@@ -305,6 +342,7 @@ const closeDlg = () => dlg.close();
 const val = (f, n) => f.elements[n] ? f.elements[n].value : '';
 
 function itemForm(id){
+  pendingPhoto = null;
   const it = id ? S.items.find(x => x.id === id) : {buyDate:today(), acquiredVia:'purchase'};
   const trade = it.acquiredVia === 'trade';
   const cats = [...new Set(S.items.map(i => i.category).filter(Boolean))];
@@ -316,6 +354,8 @@ function itemForm(id){
     ${trade ? `<label>Cost basis ($)<input type="number" step="0.01" name="tradeBasis" value="${num(it.tradeBasis)}"></label>` :
       `<div class="two"><label>Price paid ($)<input type="number" step="0.01" min="0" name="buyPrice" required value="${it.buyPrice ?? ''}"></label>
       <label>Shipping / tax paid ($)<input type="number" step="0.01" min="0" name="buyShip" value="${it.buyShip ?? 0}"></label></div>`}
+    <label>Photo${gh.ok() ? '' : ' (set up GitHub sync in Settings first)'}<input type="file" name="photo" accept="image/*" ${gh.ok() ? '' : 'disabled'}></label>
+    <div id="photoPrev">${it.photo ? `<img class="thumb big" src="${esc(photoUrl(it.photo))}" alt=""><label class="chk"><input type="checkbox" name="rmPhoto"> Remove photo</label>` : ''}</div>
     <label>Notes<textarea name="notes" rows="2">${esc(it.notes)}</textarea></label>
     <div class="row"><button class="primary" type="submit">Save item</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
 }
@@ -387,13 +427,19 @@ function updateTrade(){ const f = $('form[data-form=trade]'); if (f) $('#tradePr
 
 /* ---------- form handlers ---------- */
 const handlers = {
-  item(f){
+  async item(f){
+    const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
     const id = f.dataset.id;
     const it = id ? S.items.find(x => x.id === id) : {id:uid(), status:'stock', acquiredVia:'purchase'};
     it.name = val(f, 'name').trim(); it.category = val(f, 'category').trim(); it.source = val(f, 'source').trim();
     it.buyDate = val(f, 'buyDate'); it.notes = val(f, 'notes').trim();
     if (it.acquiredVia === 'trade') it.tradeBasis = num(val(f, 'tradeBasis'));
     else { it.buyPrice = num(val(f, 'buyPrice')); it.buyShip = num(val(f, 'buyShip')); }
+    try {
+      if (pendingPhoto) { const old = it.photo; it.photo = await uploadPhoto(pendingPhoto.b64); if (old) await deletePhoto(old); }
+      else if (f.elements.rmPhoto && f.elements.rmPhoto.checked && it.photo) { const old = it.photo; delete it.photo; await deletePhoto(old); }
+    } catch (e) { alert('The item was saved, but the photo upload failed: ' + e.message); }
+    pendingPhoto = null;
     if (!id) S.items.push(it);
     closeDlg(); save();
   },
@@ -445,23 +491,28 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const f = e.target.closest('form[data-form=sell]'); if (f) updateSell(f, e.target.name === 'platform' ? '' : e.target.name);
   if (e.target.closest('form[data-form=trade]')) updateTrade();
+  if (e.target.name === 'photo' && e.target.files && e.target.files[0]) {
+    resizeImage(e.target.files[0]).then(async b => { const d = await blobToDataUrl(b); pendingPhoto = {b64:d.split(',')[1]}; $('#photoPrev').innerHTML = `<img class="thumb big" src="${d}" alt="">`; })
+      .catch(err => { pendingPhoto = null; alert(err.message); });
+  }
   if (e.target.id === 'fStatus') { invFilter.status = e.target.value; $('#invTable').innerHTML = invTable(); }
   if (e.target.id === 'importFile') importFile(e.target.files[0]);
 });
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const id = b.dataset.id, a = b.dataset.act;
   if (a === 'tab') { view = b.dataset.v; render(); }
   else if (a === 'add-item') itemForm();
   else if (a === 'edit-item') itemForm(id);
   else if (a === 'add-lot') lotForm();
+  else if (a === 'view-photo') { const it = S.items.find(x => x.id === id); openDlg(`<h2>${esc(it.name)}</h2><img src="${esc(photoUrl(it.photo))}" alt="" style="max-width:100%;border-radius:6px"><div class="row" style="margin-top:12px"><button class="ghost" data-act="dlg-close">Close</button></div>`); }
   else if (a === 'sell') sellForm(id);
   else if (a === 'unsell') { const it = S.items.find(x => x.id === id); it.status = 'stock'; delete it.sale; closeDlg(); save(); }
   else if (a === 'del-item') {
     const it = S.items.find(x => x.id === id);
     if (it.status === 'traded') return alert('This item was traded away. Undo that trade first.');
     if (it.acquiredVia === 'trade') return alert('This item came from a trade. Undo the trade on the Trades tab instead.');
-    if (confirm('Delete "' + it.name + '"? This changes your totals.')) { S.items = S.items.filter(x => x.id !== id); save(); }
+    if (confirm('Delete "' + it.name + '"? This changes your totals.')) { const ph = it.photo; S.items = S.items.filter(x => x.id !== id); if (ph) await deletePhoto(ph); save(); }
   }
   else if (a === 'new-trade') tradeForm();
   else if (a === 'add-in-row') { addInRow(); updateLot(); }
