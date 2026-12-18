@@ -263,6 +263,19 @@
       "acquiredVia": "purchase",
       "lotId": "5b31errmxow227p",
       "notes": ""
+    },
+    {
+      "id": "3334quymxs9uhp4",
+      "status": "stock",
+      "acquiredVia": "purchase",
+      "name": "Gas Blowback Co2 P365",
+      "category": "GBB",
+      "source": "HopUp",
+      "buyDate": "2026-12-17",
+      "notes": "Sticky slide, shoots only sometimes. Comes with gun, mag, and allen key. Also it is the cutest thing ever.",
+      "buyPrice": 23,
+      "buyShip": 0,
+      "photo": "photos/8848afjmxs9uhp4.jpg"
     }
   ],
   "trades": []
