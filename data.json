@@ -26,10 +26,18 @@
       "buyDate": "2026-11-10",
       "buyPrice": 5,
       "buyShip": 0,
-      "status": "stock",
+      "status": "sold",
       "acquiredVia": "purchase",
       "lotId": "y8vvi9pmxns0bnl",
-      "notes": ""
+      "notes": "",
+      "sale": {
+        "date": "2026-12-19",
+        "platform": "Local / cash",
+        "price": 10,
+        "shipCharged": 0,
+        "fee": 0,
+        "shipCost": 0
+      }
     },
     {
       "id": "jm990mfmxns0bnl",
