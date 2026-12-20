@@ -150,10 +150,18 @@
       "buyDate": "2026-12-01",
       "buyPrice": 4.55,
       "buyShip": 0,
-      "status": "stock",
+      "status": "sold",
       "acquiredVia": "purchase",
       "lotId": "er2hgsnmxntimbi",
-      "notes": ""
+      "notes": "",
+      "sale": {
+        "date": "2026-12-19",
+        "platform": "Local / cash",
+        "price": 10,
+        "shipCharged": 0,
+        "fee": 0,
+        "shipCost": 0
+      }
     },
     {
       "id": "01fl488mxntimbi",
