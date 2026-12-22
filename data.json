@@ -3,7 +3,7 @@
   "settings": {
     "feePct": 10,
     "staleDays": 30,
-    "targetProfit": 30,
+    "targetProfit": 15,
     "categories": [
       "Sniper",
       "Spring",
@@ -130,7 +130,18 @@
       "buyDate": "2026-11-20",
       "notes": "Leaky mag, non-resetting the trigger, malfunctioning safety.",
       "buyPrice": 30,
-      "buyShip": 24
+      "buyShip": 24,
+      "listing": {
+        "price": 85,
+        "date": "2026-12-10",
+        "ship": 0,
+        "history": [
+          {
+            "date": "2026-12-10",
+            "price": 85
+          }
+        ]
+      }
     },
     {
       "id": "vyx2ckcmxntimbi",
