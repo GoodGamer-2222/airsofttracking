@@ -64,13 +64,21 @@ img.thumb{width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px s
 img.thumb.big{width:120px;height:120px;cursor:default;margin-bottom:6px}
 svg text{fill:var(--muted);font-size:11px} svg .bpos{fill:var(--pos)} svg .bneg{fill:var(--neg)} svg line{stroke:var(--line)}
 .empty{padding:18px;text-align:center;color:var(--muted)}
+.sm{font-size:12px}
+body.ro .editonly{display:none !important}
+button:disabled{opacity:.4;cursor:default}
+td.n.wrap{white-space:normal;min-width:150px}
+.acts{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;max-width:230px;margin-left:auto}
+.note{font-size:12px;font-style:italic;color:var(--muted);max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inrow.cat{grid-template-columns:1fr 130px 100px auto}
+@media(max-width:560px){.inrow.cat{grid-template-columns:1fr 1fr auto}.inrow.cat input[name=inName]{grid-column:1/-1}}
 </style>
 </head>
 <body>
 <header>
   <div class="top">
     <h1>Airsoft Flip Tracker</h1>
-    <span id="status"></span>
+    <span><button class="ghost small editonly" id="undoBtn" data-act="undo" title="Undo the last change">↶ Undo</button> <span id="status"></span></span>
   </div>
   <nav id="nav"></nav>
 </header>
@@ -94,20 +102,34 @@ function b64enc(str){ const bytes = new TextEncoder().encode(str); let s = ''; f
 function b64dec(b64){ const bin = atob(b64.replace(/\s/g, '')); const bytes = Uint8Array.from(bin, c => c.charCodeAt(0)); return new TextDecoder().decode(bytes); }
 
 /* ---------- state ---------- */
-const blank = () => ({version:1, settings:{feePct:10, staleDays:30}, items:[], trades:[]});
+const DEFAULT_CATS = ['Sniper','Spring','GBB','GBBR','AEG','LPAEG','HPA','Optics','Magazines','Batteries & chargers','Gear','BBs & ammo','Parts & upgrades','Attachments','Other'];
+const EXP_CATS = ['Testing BBs & ammo','Green gas / CO2','Batteries','Packing supplies','Tools','Mileage / fuel','Fees & subscriptions','Other'];
+const blank = () => ({version:1, settings:{feePct:10, staleDays:30}, items:[], trades:[], expenses:[]});
 function normalize(d){
   const s = Object.assign(blank(), d || {});
-  s.settings = Object.assign({feePct:10, staleDays:30}, s.settings || {});
-  s.items = s.items || []; s.trades = s.trades || [];
+  s.settings = Object.assign({feePct:10, staleDays:30, targetProfit:10, categories:DEFAULT_CATS.slice()}, s.settings || {});
+  if (!s.settings.categories || !s.settings.categories.length) s.settings.categories = DEFAULT_CATS.slice();
+  s.items = s.items || []; s.trades = s.trades || []; s.expenses = s.expenses || [];
   return s;
 }
 let S = normalize(JSON.parse(localStorage.getItem('ag_data') || 'null'));
 let sha = localStorage.getItem('ag_sha') || null;
 let dirty = localStorage.getItem('ag_dirty') === '1';
 let view = 'dash';
-let invFilter = {status:'stock', q:''};
+let repYear = '', taxYear = String(new Date().getFullYear());
+let invFilter = {status:'stock', q:'', cat:'', src:'', sort:'new'};
 
-const basis = it => it.acquiredVia === 'trade' ? num(it.tradeBasis) : num(it.buyPrice) + num(it.buyShip);
+const baseCost = it => it.acquiredVia === 'trade' ? num(it.tradeBasis) : num(it.buyPrice) + num(it.buyShip);
+const partsCost = it => (it.parts || []).reduce((a, p) => a + num(p.amount), 0);
+const basis = it => baseCost(it) + partsCost(it);
+const feeRate = () => Math.min(0.99, num(S.settings.feePct) / 100);
+const up = x => Math.ceil(x * 100 - 1e-6) / 100;
+// lowest list price that still covers cost after the fee (fee is a % of price + buyer shipping)
+const beOnline = (b, ship) => up((b + feeRate() * ship) / (1 - feeRate()));
+const staleRef = it => (it.listing && it.listing.date) || it.buyDate;
+const staleAge = it => daysBetween(staleRef(it), today());
+const drops = it => { const h = (it.listing && it.listing.history) || []; let n = 0; for (let i = 1; i < h.length; i++) if (h[i].price < h[i - 1].price) n++; return n; };
+const catSelect = (name, cur) => { const l = [...S.settings.categories]; if (cur && !l.includes(cur)) l.push(cur); return `<select name="${name}"><option value="">(none)</option>${l.map(c => `<option ${c === cur ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`; };
 // Buyer-paid shipping goes straight to the label, so it never touches your money. It only raises the fee.
 const saleNet = s => num(s.price) - num(s.fee) - num(s.shipCost);
 const itemProfit = it => saleNet(it.sale) - basis(it);
@@ -120,6 +142,30 @@ const gh = {
   url(){ return this.urlFor(this.cfg().path || 'data.json'); },
   headers(){ return {Authorization:'Bearer ' + this.cfg().token, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28'}; }
 };
+const forceView = new URLSearchParams(location.search).has('view');
+const readOnly = () => forceView || !gh.ok();
+const RO_OK = new Set(['tab', 'view-photo', 'dlg-close', 'save-gh', 'pull', 'csv-sales', 'csv-exp', 'csv-inv']);
+function hostSource(){
+  const h = location.hostname;
+  if (!h.endsWith('.github.io')) return null;
+  const seg = location.pathname.split('/').filter(Boolean)[0];
+  return {owner:h.split('.')[0], repo:seg && !seg.includes('.') ? seg : h, branch:'main', path:'data.json'};
+}
+function publicSource(){
+  const q = new URLSearchParams(location.search), r = (q.get('repo') || '').split('/');
+  if (r.length === 2 && r[0] && r[1]) return {owner:r[0], repo:r[1], branch:q.get('branch') || 'main', path:q.get('path') || 'data.json'};
+  const h = hostSource();
+  if (h) { if (q.get('branch')) h.branch = q.get('branch'); if (q.get('path')) h.path = q.get('path'); }
+  return h;
+}
+function shareLink(){
+  const c = gh.cfg(), h = hostSource(), q = new URLSearchParams();
+  if (c.owner && c.repo && (!h || h.owner.toLowerCase() !== c.owner.toLowerCase() || h.repo.toLowerCase() !== c.repo.toLowerCase())) q.set('repo', c.owner + '/' + c.repo);
+  if (c.branch && c.branch !== 'main') q.set('branch', c.branch);
+  if (c.path && c.path !== 'data.json') q.set('path', c.path);
+  const qs = q.toString();
+  return location.origin + location.pathname + (qs ? '?' + qs : '');
+}
 function setStatus(t, kind){ const el = $('#status'); el.textContent = t; el.className = kind || ''; }
 function persistLocal(){ localStorage.setItem('ag_data', JSON.stringify(S)); localStorage.setItem('ag_dirty', dirty ? '1' : '0'); if (sha) localStorage.setItem('ag_sha', sha); else localStorage.removeItem('ag_sha'); }
 
@@ -135,9 +181,27 @@ async function pull(force){
     const j = await r.json();
     const remote = normalize(JSON.parse(b64dec(j.content)));
     if (dirty && !force && !confirm('You have changes that have not synced yet. Replace them with the version on GitHub?')) { setStatus('Unsynced local changes. Press Push now to keep them.', 'warn'); return; }
-    S = remote; sha = j.sha; dirty = false; persistLocal(); render();
+    S = remote; sha = j.sha; dirty = false; undoStack = []; snap = JSON.stringify(S); persistLocal(); render();
     setStatus('Synced with GitHub ✓');
   } catch (e) { setStatus('Could not load from GitHub: ' + e.message, 'err'); }
+}
+
+async function pullPublic(){
+  const src = publicSource();
+  if (!src) { setStatus('Read-only view, but I can\'t tell which repo to load. Ask the owner for the share link.', 'err'); return; }
+  setStatus('Loading…');
+  const stamp = Date.now();
+  const urls = [`https://raw.githubusercontent.com/${src.owner}/${src.repo}/${src.branch}/${src.path}?_=${stamp}`];
+  if (!new URLSearchParams(location.search).get('repo')) urls.push(new URL(src.path, location.href).href + '?_=' + stamp);
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, {cache:'no-store'});
+      if (!r.ok) continue;
+      S = normalize(JSON.parse(await r.text())); render();
+      setStatus('Read-only view · loaded ' + new Date().toLocaleTimeString()); return;
+    } catch (e) { /* try the next source */ }
+  }
+  setStatus('Could not load the data. The owner may not have saved anything yet.', 'err');
 }
 
 let pushing = false, pushAgain = false, pushTimer = null;
@@ -159,7 +223,11 @@ async function push(){
   finally { pushing = false; if (pushAgain) { pushAgain = false; if (dirty) push(); } }
 }
 
-function save(){
+let undoStack = [], snap = null;
+function save(noHistory){
+  if (readOnly()) return;
+  if (!noHistory && snap) { undoStack.push(snap); if (undoStack.length > 30) undoStack.shift(); }
+  snap = JSON.stringify(S);
   dirty = true; persistLocal(); render();
   if (gh.ok()) { setStatus('Unsynced changes…', 'warn'); clearTimeout(pushTimer); pushTimer = setTimeout(push, 1200); }
   else setStatus('Saved in this browser only. Add GitHub details in Settings to sync.');
@@ -167,7 +235,7 @@ function save(){
 
 /* ---------- photos ---------- */
 let pendingPhoto = null;
-const photoUrl = path => { const c = gh.cfg(); return gh.ok() && path ? `https://raw.githubusercontent.com/${c.owner}/${c.repo}/${c.branch || 'main'}/${path}` : ''; };
+const photoUrl = path => { const c = gh.ok() ? gh.cfg() : publicSource(); return c && path ? `https://raw.githubusercontent.com/${c.owner}/${c.repo}/${c.branch || 'main'}/${path}` : ''; };
 function resizeImage(file, max = 800){
   return new Promise((res, rej) => {
     const img = new Image(), url = URL.createObjectURL(file);
@@ -200,44 +268,66 @@ async function deletePhoto(path){
 }
 
 /* ---------- stats ---------- */
-function stats(){
-  const st = {spent:0, gross:0, fees:0, shipOut:0, net:0, profit:0, soldBasis:0, soldCount:0, daysSum:0, invCost:0, invCount:0, stale:[], cashRec:0};
+function stats(yr){
+  yr = yr || '';
+  const inY = d => !yr || (d || '').slice(0, 4) === yr;
+  const st = {spent:0, gross:0, fees:0, shipOut:0, net:0, profit:0, soldBasis:0, soldCount:0, daysSum:0, invCost:0, invCount:0, stale:[], cashRec:0, parts:0, listed:0, listedValue:0, overhead:0};
   const sd = S.settings.staleDays;
   for (const it of S.items) {
-    if (it.acquiredVia !== 'trade') st.spent += basis(it);
+    if (it.acquiredVia !== 'trade' && inY(it.buyDate)) st.spent += baseCost(it);
+    for (const p of it.parts || []) if (inY(p.date)) { st.spent += num(p.amount); st.parts += num(p.amount); }
     if (it.status === 'sold' && it.sale) {
-      const s = it.sale;
-      st.gross += num(s.price); st.fees += num(s.fee); st.shipOut += num(s.shipCost);
-      st.net += saleNet(s); st.profit += itemProfit(it); st.soldBasis += basis(it); st.soldCount++;
-      st.daysSum += Math.max(0, daysBetween(it.buyDate, s.date));
+      if (inY(it.sale.date)) {
+        const s = it.sale;
+        st.gross += num(s.price); st.fees += num(s.fee); st.shipOut += num(s.shipCost);
+        st.net += saleNet(s); st.profit += itemProfit(it); st.soldBasis += basis(it); st.soldCount++;
+        st.daysSum += Math.max(0, daysBetween(it.buyDate, s.date));
+      }
     } else if (it.status === 'stock') {
       st.invCost += basis(it); st.invCount++;
-      if (daysBetween(it.buyDate, today()) > sd) st.stale.push(it);
+      if (it.listing) { st.listed++; st.listedValue += num(it.listing.price); }
+      if (staleAge(it) > sd) st.stale.push(it);
     }
   }
-  for (const t of S.trades) { st.spent += num(t.cashPaid) + num(t.extra); st.cashRec += num(t.cashReceived); }
-  st.cashFlow = st.net + st.cashRec - st.spent;
+  for (const t of S.trades) if (inY(t.date)) { st.spent += num(t.cashPaid) + num(t.extra); st.cashRec += num(t.cashReceived); }
+  st.overhead = S.expenses.filter(e => inY(e.date)).reduce((a, e) => a + num(e.amount), 0);
+  st.cashFlow = st.net + st.cashRec - st.spent - st.overhead;
+  st.netProfit = st.profit - st.overhead;
   st.roi = st.soldBasis > 0 ? st.profit / st.soldBasis * 100 : 0;
   st.avgDays = st.soldCount ? st.daysSum / st.soldCount : 0;
   return st;
 }
 
 /* ---------- views ---------- */
-const TABS = [['dash','Dashboard'],['inv','Inventory'],['trades','Trades'],['settings','Settings']];
-function renderNav(){ $('#nav').innerHTML = TABS.map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-act="tab" data-v="${k}">${l}</button>`).join(''); }
-function render(){ renderNav(); $('#app').innerHTML = ({dash:viewDash, inv:viewInv, trades:viewTrades, settings:viewSettings})[view](); }
+const TABS = [['dash','Dashboard'],['inv','Inventory'],['trades','Trades'],['expenses','Expenses'],['reports','Reports'],['tax','Tax'],['settings','Settings']];
+function renderNav(){
+  const ro = readOnly();
+  $('#nav').innerHTML = TABS.filter(([k]) => !(ro && k === 'settings')).map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-act="tab" data-v="${k}">${l}</button>`).join('')
+    + (ro ? `<button class="${view === 'settings' ? 'on' : ''}" data-act="tab" data-v="settings">Owner sign-in</button>` : '');
+}
+function roBanner(){
+  if (!readOnly()) return '';
+  return `<div class="card" style="padding:10px 14px"><b>Read-only view.</b> You can look around but not change anything.${gh.ok() ? ' <span class="muted">(Preview mode: open the normal link to edit.)</span>' : ' <span class="muted">Owner? Use "Owner sign-in" above.</span>'}</div>`;
+}
+function render(){ document.body.classList.toggle('ro', readOnly()); renderNav(); { const ub = $('#undoBtn'); if (ub) ub.disabled = !undoStack.length; } $('#app').innerHTML = roBanner() + ({dash:viewDash, inv:viewInv, trades:viewTrades, expenses:viewExpenses, reports:viewReports, tax:viewTax, settings:(readOnly() ? viewSignin : viewSettings)})[view](); }
 
 function stat(l, v, s, c){ return `<div class="stat"><div class="l">${l}</div><div class="v ${c || ''}">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`; }
 
 function viewDash(){
-  const t = stats();
-  const stale = t.stale.sort((a, b) => a.buyDate.localeCompare(b.buyDate));
+  const t = stats(repYear);
+  const stale = t.stale.sort((a, b) => staleRef(a).localeCompare(staleRef(b)));
   return `
+  ${yearSelect()}<div class="grid">
+    ${stat('Total spent', money(t.spent), 'purchases + repairs + trade cash')}
+    ${stat('Net profit', money(t.netProfit), 'after ' + money(t.overhead) + ' in other expenses', cls(t.netProfit))}
+    ${stat('Inventory at cost', money(t.invCost), t.invCount + ' item' + (t.invCount === 1 ? '' : 's') + ' in stock' + (repYear ? ' right now' : ''))}
+    ${stat('Net cash flow', money(t.cashFlow), (repYear ? 'cash in − cash out in this period' : 'cash in − cash out. Plus inventory = net profit'), cls(t.cashFlow))}
+  </div>
   <div class="grid">
-    ${stat('Total spent', money(t.spent), 'cash out on purchases + trades')}
-    ${stat('Realized profit', money(t.profit), t.soldCount + ' sold · ROI ' + t.roi.toFixed(1) + '%', cls(t.profit))}
-    ${stat('Inventory at cost', money(t.invCost), t.invCount + ' item' + (t.invCount === 1 ? '' : 's') + ' in stock')}
-    ${stat('Net cash flow', money(t.cashFlow), 'cash in − cash out. Plus inventory = profit', cls(t.cashFlow))}
+    ${stat('Item profit', money(t.profit), t.soldCount + ' sold · ROI ' + t.roi.toFixed(1) + '%', cls(t.profit))}
+    ${stat('Other expenses', money(t.overhead), 'BBs, gas, supplies, etc.')}
+    ${stat('Repairs & upgrades', money(t.parts), 'added to item costs')}
+    ${stat('Listed now', t.listed + ' item' + (t.listed === 1 ? '' : 's'), money(t.listedValue) + ' asking')}
   </div>
   <div class="grid">
     ${stat('Gross sales', money(t.gross), 'item prices, before fees')}
@@ -245,100 +335,279 @@ function viewDash(){
     ${stat('Extra shipping you paid', money(t.shipOut), 'out of pocket, beyond what buyers paid')}
     ${stat('Avg days to sell', t.soldCount ? t.avgDays.toFixed(1) : '–')}
   </div>
-  <div class="card"><h2>Profit by month</h2>${chart()}</div>
-  <div class="card"><h2>Stale inventory <span class="muted" style="font-weight:400">(unsold for more than ${S.settings.staleDays} days)</span></h2>
-    ${stale.length ? `<div class="tablewrap"><table><tr><th>Item</th><th class="n">Cost</th><th class="n">Days held</th><th></th></tr>
-      ${stale.map(i => `<tr><td>${esc(i.name)}</td><td class="n">${money(basis(i))}</td><td class="n">${daysBetween(i.buyDate, today())}</td><td class="n"><button class="ghost small" data-act="sell" data-id="${i.id}">Sell</button></td></tr>`).join('')}
+  <div class="card"><h2>Profit by month <span class="muted sm" style="font-weight:400">(items sold, before expenses)</span></h2>${barChart(monthlyProfit(), repYear)}</div>
+  <div class="card"><h2>Cash flow by month <span class="muted sm" style="font-weight:400">(money in minus money out, including expenses)</span></h2>${barChart(monthlyCash(), repYear)}</div>
+  <div class="card"><h2>Stale inventory <span class="muted" style="font-weight:400">(more than ${S.settings.staleDays} days since listed, or since bought if not listed)</span></h2>
+    ${stale.length ? `<div class="tablewrap"><table><tr><th>Item</th><th class="n">Cost</th><th class="n">Days held</th><th class="editonly"></th></tr>
+      ${stale.map(i => `<tr><td>${esc(i.name)}</td><td class="n">${money(basis(i))}</td><td class="n">${staleAge(i)}</td><td class="n editonly"><button class="ghost small" data-act="sell" data-id="${i.id}">Sell</button></td></tr>`).join('')}
     </table></div>` : '<div class="empty">Nothing stale. Everything is moving.</div>'}
   </div>`;
 }
 
-function chart(){
-  const by = {};
-  for (const it of S.items) if (it.status === 'sold' && it.sale) { const k = it.sale.date.slice(0, 7); by[k] = (by[k] || 0) + itemProfit(it); }
-  const keys = Object.keys(by).sort().slice(-12);
-  if (!keys.length) return '<div class="empty">Sell something and your monthly profit shows up here.</div>';
-  const vals = keys.map(k => by[k]);
+function allYears(){
+  const ys = new Set([String(new Date().getFullYear())]);
+  const add = d => { if (d && /^\d{4}/.test(d)) ys.add(d.slice(0, 4)); };
+  S.items.forEach(i => { add(i.buyDate); if (i.sale) add(i.sale.date); (i.parts || []).forEach(p => add(p.date)); });
+  S.trades.forEach(t => add(t.date)); S.expenses.forEach(e => add(e.date));
+  return [...ys].sort().reverse();
+}
+function yearSelect(){
+  return `<div class="toolbar"><span class="muted">Period:</span><select id="fYear"><option value="">All time</option>${allYears().map(y => `<option ${y === repYear ? 'selected' : ''}>${y}</option>`).join('')}</select></div>`;
+}
+function monthlyProfit(){
+  const m = {};
+  for (const it of S.items) if (it.status === 'sold' && it.sale) { const k = it.sale.date.slice(0, 7); m[k] = (m[k] || 0) + itemProfit(it); }
+  return m;
+}
+function monthlyCash(){
+  const m = {}, add = (d, v) => { if (!d) return; const k = d.slice(0, 7); m[k] = (m[k] || 0) + v; };
+  for (const it of S.items) {
+    if (it.acquiredVia !== 'trade') add(it.buyDate, -baseCost(it));
+    (it.parts || []).forEach(p => add(p.date, -num(p.amount)));
+    if (it.status === 'sold' && it.sale) add(it.sale.date, saleNet(it.sale));
+  }
+  S.trades.forEach(t => add(t.date, num(t.cashReceived) - num(t.cashPaid) - num(t.extra)));
+  S.expenses.forEach(e => add(e.date, -num(e.amount)));
+  return m;
+}
+function barChart(map, yr){
+  const keys = yr ? Array.from({length:12}, (_, i) => yr + '-' + String(i + 1).padStart(2, '0')) : Object.keys(map).sort().slice(-12);
+  if (!keys.length || keys.every(k => !map[k])) return '<div class="empty">Nothing to chart for this period yet.</div>';
+  const vals = keys.map(k => map[k] || 0);
   const max = Math.max(0, ...vals), min = Math.min(0, ...vals), range = (max - min) || 1;
   const W = 640, H = 230, top = 24, bot = 30, ch = H - top - bot, bw = Math.min(46, (W - 20) / keys.length - 10);
-  const y = v => top + (max - v) / range * ch;
-  const step = (W - 20) / keys.length;
-  let out = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Monthly profit"><line x1="10" x2="${W - 10}" y1="${y(0)}" y2="${y(0)}"/>`;
+  const y = v => top + (max - v) / range * ch, step = (W - 20) / keys.length;
+  let out = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Monthly chart"><line x1="10" x2="${W - 10}" y1="${y(0)}" y2="${y(0)}"/>`;
   keys.forEach((k, i) => {
-    const v = vals[i], x = 10 + i * step + (step - bw) / 2, y0 = y(0), y1 = y(v);
-    const [yy, mm] = k.split('-');
-    out += `<rect class="${v >= 0 ? 'bpos' : 'bneg'}" x="${x}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" rx="2"/>`;
-    out += `<text x="${x + bw / 2}" y="${v >= 0 ? y1 - 5 : y1 + 13}" text-anchor="middle">${money(v).replace('.00', '')}</text>`;
+    const v = vals[i], x = 10 + i * step + (step - bw) / 2, y0 = y(0), y1 = y(v), [yy, mm] = k.split('-');
+    if (Math.abs(v) >= 0.005) {
+      out += `<rect class="${v >= 0 ? 'bpos' : 'bneg'}" x="${x}" y="${Math.min(y0, y1)}" width="${bw}" height="${Math.max(1, Math.abs(y1 - y0))}" rx="2"/>`;
+      out += `<text x="${x + bw / 2}" y="${v >= 0 ? y1 - 5 : y1 + 13}" text-anchor="middle">${money(v).replace('.00', '')}</text>`;
+    }
     out += `<text x="${x + bw / 2}" y="${H - 10}" text-anchor="middle">${new Date(+yy, +mm - 1, 1).toLocaleString('en-US', {month:'short'})} ${yy.slice(2)}</text>`;
   });
   return out + '</svg>';
 }
 
+function invSorter(k){
+  const pr = i => i.status === 'sold' && i.sale ? itemProfit(i) : null;
+  const cmp = dir => (a, b) => { const x = pr(a), y = pr(b); if (x === null && y === null) return 0; if (x === null) return 1; if (y === null) return -1; return dir * (y - x); };
+  const age = i => i.status === 'stock' ? staleAge(i) : -1;
+  switch (k) {
+    case 'old': return (a, b) => a.buyDate.localeCompare(b.buyDate);
+    case 'profit': return cmp(1);
+    case 'loss': return cmp(-1);
+    case 'cost': return (a, b) => basis(b) - basis(a);
+    case 'age': return (a, b) => age(b) - age(a);
+    case 'name': return (a, b) => a.name.localeCompare(b.name);
+    default: return (a, b) => b.buyDate.localeCompare(a.buyDate);
+  }
+}
 function viewInv(){
-  return `<div class="toolbar">
+  const cats = [...new Set(S.items.map(i => i.category).filter(Boolean))].sort();
+  const srcMap = {}; S.items.forEach(i => { const t = (i.source || '').trim(); if (t && !srcMap[t.toLowerCase()]) srcMap[t.toLowerCase()] = t; });
+  const srcs = Object.values(srcMap).sort((a, b) => a.localeCompare(b));
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
+  return `<div class="toolbar editonly">
     <button class="primary" data-act="add-item">+ Add item</button>
     <button class="ghost" data-act="add-lot">+ Add lot</button>
-    <select id="fStatus">${[['stock','In stock'],['sold','Sold'],['traded','Traded away'],['all','All']].map(([k, l]) => `<option value="${k}" ${invFilter.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <input id="fQ" type="search" placeholder="Search name, category, source" value="${esc(invFilter.q)}">
+    <button class="ghost" data-act="sell-bundle">Sell bundle</button>
+  </div><div class="toolbar">
+    <select id="fStatus">${[['stock','In stock (all)'],['listed','Listed'],['unlisted','Not listed'],['sold','Sold'],['traded','Traded away'],['all','All']].map(([k, l]) => opt(k, l, invFilter.status)).join('')}</select>
+    <select id="fCat">${opt('', 'All categories', invFilter.cat)}${cats.map(c => opt(c, c, invFilter.cat)).join('')}</select>
+    <select id="fSrc">${opt('', 'All sources', invFilter.src)}${srcs.map(c => opt(c, c, invFilter.src)).join('')}</select>
+    <select id="fSort">${[['new','Newest first'],['old','Oldest first'],['profit','Profit: high to low'],['loss','Profit: low to high'],['cost','Cost: high to low'],['age','Waiting longest'],['name','Name A–Z']].map(([k, l]) => opt(k, l, invFilter.sort)).join('')}</select>
+    <input id="fQ" type="search" placeholder="Search name, category, source, serial" value="${esc(invFilter.q)}">
   </div><div class="card" id="invTable">${invTable()}</div>`;
 }
 function invTable(){
-  const q = invFilter.q.toLowerCase();
-  const rows = S.items.filter(i => (invFilter.status === 'all' || i.status === invFilter.status) &&
-    (!q || [i.name, i.category, i.source, i.notes].join(' ').toLowerCase().includes(q)))
-    .sort((a, b) => b.buyDate.localeCompare(a.buyDate));
+  const q = invFilter.q.toLowerCase(), f = invFilter.status;
+  const match = i => f === 'all' || (f === 'listed' ? i.status === 'stock' && !!i.listing : f === 'unlisted' ? i.status === 'stock' && !i.listing : i.status === f);
+  const rows = S.items.filter(i => match(i) && (!invFilter.cat || i.category === invFilter.cat) && (!invFilter.src || (i.source || '').trim().toLowerCase() === invFilter.src.toLowerCase())
+    && (!q || [i.name, i.category, i.source, i.notes, i.serial].join(' ').toLowerCase().includes(q))).sort(invSorter(invFilter.sort));
+  const tc = rows.reduce((a, i) => a + basis(i), 0), soldRows = rows.filter(i => i.status === 'sold' && i.sale), tp = soldRows.reduce((a, i) => a + itemProfit(i), 0);
+  const summary = `<p class="muted sm" style="margin:0 0 8px">${rows.length} item${rows.length === 1 ? '' : 's'} · total cost ${money(tc)}${soldRows.length ? ' · profit on ' + soldRows.length + ' sold: ' + money(tp) : ''}</p>`;
   if (!rows.length) return '<div class="empty">No items here yet.</div>';
-  return `<div class="tablewrap"><table><tr><th></th><th>Item</th><th>Acquired</th><th class="n">Cost</th><th>Status</th><th class="n">Net sale</th><th class="n">Profit</th><th></th></tr>
+  return summary + `<div class="tablewrap"><table><tr><th></th><th>Item</th><th>Acquired</th><th class="n">Cost</th><th>Status</th><th class="n">Net sale</th><th class="n">Profit</th><th class="editonly"></th></tr>
   ${rows.map(i => {
-    const age = daysBetween(i.buyDate, today());
-    let status = '';
-    if (i.status === 'stock') status = `<span class="tag ${age > S.settings.staleDays ? 'stale' : ''}">${age}d in stock</span>`;
-    else if (i.status === 'sold') status = `<span class="tag">sold ${esc(i.sale.date)} · ${esc(i.sale.platform)}</span>`;
-    else status = '<span class="tag">traded away</span>';
-    const sold = i.status === 'sold';
-    return `<tr><td>${i.photo && gh.ok() ? `<img class="thumb" loading="lazy" src="${esc(photoUrl(i.photo))}" alt="" data-act="view-photo" data-id="${i.id}">` : ''}</td><td>${esc(i.name)}<div class="muted" style="font-size:12px">${[i.category, i.source, i.acquiredVia === 'trade' ? 'from trade' : '', i.lotId ? 'from lot' : ''].filter(Boolean).map(esc).join(' · ')}</div></td>
-      <td>${esc(i.buyDate)}</td><td class="n">${money(basis(i))}</td><td>${status}</td>
+    const sold = i.status === 'sold', age = staleAge(i), stale = age > S.settings.staleDays, b = basis(i), parts = partsCost(i);
+    let status;
+    if (sold) status = `<span class="tag">sold ${esc(i.sale.date)} · ${esc(i.sale.platform)}${i.sale.bundleId ? ' · bundle' : ''}</span>`;
+    else if (i.status === 'traded') status = '<span class="tag">traded away</span>';
+    else if (i.listing) { const d = drops(i); status = `<span class="tag ${stale ? 'stale' : ''}">listed ${age}d · ${money(i.listing.price)}${d ? ' · ↓' + d : ''}</span>`; }
+    else status = `<span class="tag ${stale ? 'stale' : ''}">${age}d in stock</span>`;
+    let cost = money(b) + (parts ? `<div class="muted sm">incl. ${money(parts)} repairs/upgrades</div>` : '');
+    if (i.status === 'stock') cost += `<div class="muted sm">break-even ${money(beOnline(b, i.listing ? num(i.listing.ship) : 0))} online · ${money(b)} local</div>`;
+    const thumb = i.photo && photoUrl(i.photo) ? `<img class="thumb" loading="lazy" src="${esc(photoUrl(i.photo))}" alt="" data-act="view-photo" data-id="${i.id}">` : '';
+    const note = i.notes ? `<div class="note">${esc(i.notes)}</div>` : '';
+    const sub = [i.category, i.source, i.serial ? 'S/N ' + i.serial : '', i.acquiredVia === 'trade' ? 'from trade' : '', i.lotId ? 'from lot' : ''].filter(Boolean).map(esc).join(' · ');
+    return `<tr><td>${thumb}</td><td>${esc(i.name)}<div class="muted sm">${sub}</div>${note}</td>
+      <td>${esc(i.buyDate)}</td><td class="n wrap">${cost}</td><td>${status}</td>
       <td class="n">${sold ? money(saleNet(i.sale)) : ''}</td>
       <td class="n ${sold ? cls(itemProfit(i)) : ''}">${sold ? money(itemProfit(i)) : ''}</td>
-      <td class="n">
+      <td class="editonly"><div class="acts">
         ${i.status !== 'traded' ? `<button class="ghost small" data-act="sell" data-id="${i.id}">${sold ? 'Edit sale' : 'Sell'}</button>` : ''}
+        ${i.status === 'stock' ? `<button class="ghost small" data-act="list" data-id="${i.id}">${i.listing ? 'Listing' : 'List'}</button>` : ''}
+        <button class="ghost small" data-act="costs" data-id="${i.id}">Costs</button>
         <button class="ghost small" data-act="edit-item" data-id="${i.id}">Edit</button>
-        <button class="ghost small danger" data-act="del-item" data-id="${i.id}">Delete</button></td></tr>`;
+        <button class="ghost small danger" data-act="del-item" data-id="${i.id}">Delete</button></div></td></tr>`;
   }).join('')}</table></div>`;
+}
+
+function viewExpenses(){
+  const rows = [...S.expenses].sort((a, b) => b.date.localeCompare(a.date));
+  const by = {}; rows.forEach(e => { by[e.category] = (by[e.category] || 0) + num(e.amount); });
+  const total = rows.reduce((a, e) => a + num(e.amount), 0);
+  return `<div class="toolbar editonly"><button class="primary" data-act="add-expense">+ Add expense</button></div>
+  <p class="muted" style="margin-top:0">Costs that aren't tied to one item: testing BBs, gas, batteries, packing supplies, tools, mileage. They come out of your net profit.</p>
+  <div class="grid">${stat('Total expenses', money(total))}${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, v]) => stat(esc(k), money(v))).join('')}</div>
+  <div class="card">${rows.length ? `<div class="tablewrap"><table><tr><th>Date</th><th>Description</th><th>Category</th><th class="n">Amount</th><th class="editonly"></th></tr>
+  ${rows.map(e => `<tr><td>${esc(e.date)}</td><td>${esc(e.desc)}</td><td>${esc(e.category)}</td><td class="n">${money(e.amount)}</td>
+    <td class="n editonly"><button class="ghost small" data-act="edit-expense" data-id="${e.id}">Edit</button> <button class="ghost small danger" data-act="del-expense" data-id="${e.id}">Delete</button></td></tr>`).join('')}</table></div>` : '<div class="empty">No expenses logged.</div>'}</div>`;
 }
 
 function viewTrades(){
   const name = id => (S.items.find(i => i.id === id) || {name:'(deleted)'}).name;
   const rows = [...S.trades].sort((a, b) => b.date.localeCompare(a.date));
-  return `<div class="toolbar"><button class="primary" data-act="new-trade">+ Log trade</button></div>
-  <div class="card">${rows.length ? `<div class="tablewrap"><table><tr><th>Date</th><th>You gave</th><th>You got</th><th class="n">Cash paid</th><th class="n">Cash received</th><th class="n">Extra costs</th><th></th></tr>
+  return `<div class="toolbar editonly"><button class="primary" data-act="new-trade">+ Log trade</button></div>
+  <div class="card">${rows.length ? `<div class="tablewrap"><table><tr><th>Date</th><th>You gave</th><th>You got</th><th class="n">Cash paid</th><th class="n">Cash received</th><th class="n">Extra costs</th><th class="editonly"></th></tr>
   ${rows.map(t => `<tr><td>${esc(t.date)}</td><td>${t.outIds.map(i => esc(name(i))).join('<br>')}</td><td>${t.inIds.map(i => esc(name(i))).join('<br>')}</td>
    <td class="n">${money(t.cashPaid)}</td><td class="n">${money(t.cashReceived)}</td><td class="n">${money(t.extra)}</td>
-   <td class="n"><button class="ghost small danger" data-act="del-trade" data-id="${t.id}">Undo</button></td></tr>`).join('')}</table></div>` : '<div class="empty">No trades logged.</div>'}
+   <td class="n editonly"><button class="ghost small danger" data-act="del-trade" data-id="${t.id}">Undo</button></td></tr>`).join('')}</table></div>` : '<div class="empty">No trades logged.</div>'}
   <p class="muted" style="font-size:13px;margin:10px 0 0">Profit on a trade is counted when you sell what you got. The cost of the items you gave up (plus cash you added, minus cash you received) becomes the cost of the new items.</p></div>`;
 }
 
-function viewSettings(){
-  const c = gh.cfg(), s = S.settings;
-  return `<div class="card"><h2>Fees and alerts</h2>
-    <div class="two"><label>HopUp fee (% of item price + shipping)<input id="sFee" type="number" step="0.1" min="0" value="${s.feePct}"></label>
-    <label>Stale after (days)<input id="sStale" type="number" min="1" value="${s.staleDays}"></label></div>
-    <button class="primary" data-act="save-settings">Save</button></div>
-  <div class="card"><h2>GitHub sync</h2>
-    <p class="muted" style="margin-top:0">Use a <b>private</b> repo for your data and a fine-grained token limited to that repo (Repository permissions → Contents: Read and write). The token stays in this browser only and is never written to your data file.</p>
+function groupStats(keyFn, yr){
+  const g = {};
+  for (const it of S.items) {
+    const raw = keyFn(it), k = raw.toLowerCase();
+    const r = g[k] || (g[k] = {name:raw || '(none)', sold:0, net:0, cost:0, profit:0, days:0, stock:0, stockCost:0});
+    if (it.status === 'sold' && it.sale) { if (yr && it.sale.date.slice(0, 4) !== yr) continue; r.sold++; r.net += saleNet(it.sale); r.cost += basis(it); r.profit += itemProfit(it); r.days += Math.max(0, daysBetween(it.buyDate, it.sale.date)); }
+    else if (it.status === 'stock') { r.stock++; r.stockCost += basis(it); }
+  }
+  return Object.values(g).filter(r => r.sold || r.stock).sort((a, b) => b.profit - a.profit);
+}
+function groupTable(rows, label){
+  if (!rows.length) return '<div class="empty">Nothing to show yet.</div>';
+  return `<div class="tablewrap"><table><tr><th>${label}</th><th class="n">Sold</th><th class="n">Net revenue</th><th class="n">Cost</th><th class="n">Profit</th><th class="n">ROI</th><th class="n">Avg days</th><th class="n">In stock</th></tr>
+  ${rows.map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.sold || ''}</td><td class="n">${r.sold ? money(r.net) : ''}</td><td class="n">${r.sold ? money(r.cost) : ''}</td>
+    <td class="n ${cls(r.profit)}">${r.sold ? money(r.profit) : ''}</td><td class="n">${r.cost > 0 ? (r.profit / r.cost * 100).toFixed(0) + '%' : ''}</td>
+    <td class="n">${r.sold ? (r.days / r.sold).toFixed(1) : ''}</td><td class="n">${r.stock ? r.stock + ' · ' + money(r.stockCost) : ''}</td></tr>`).join('')}</table></div>`;
+}
+function flipTable(list){
+  return `<div class="tablewrap"><table><tr><th>Item</th><th>Sold</th><th>Platform</th><th class="n">Cost</th><th class="n">You kept</th><th class="n">Profit</th><th class="n">ROI</th><th class="n">Days</th></tr>
+  ${list.map(i => { const b = basis(i), p = itemProfit(i); return `<tr><td>${esc(i.name)}</td><td>${esc(i.sale.date)}</td><td>${esc(i.sale.platform)}</td><td class="n">${money(b)}</td><td class="n">${money(saleNet(i.sale))}</td><td class="n ${cls(p)}">${money(p)}</td><td class="n">${b > 0 ? (p / b * 100).toFixed(0) + '%' : ''}</td><td class="n">${Math.max(0, daysBetween(i.buyDate, i.sale.date))}</td></tr>`; }).join('')}</table></div>`;
+}
+function viewReports(){
+  const sold = S.items.filter(i => i.status === 'sold' && i.sale && (!repYear || i.sale.date.slice(0, 4) === repYear)).sort((a, b) => itemProfit(b) - itemProfit(a));
+  const kb = Math.min(5, Math.ceil(sold.length / 2)), kw = Math.min(5, Math.floor(sold.length / 2));
+  const best = sold.slice(0, kb), worst = kw ? sold.slice(sold.length - kw).reverse() : [];
+  return `${yearSelect()}
+  <div class="card"><h2>Profit by category</h2>${groupTable(groupStats(i => (i.category || '').trim(), repYear), 'Category')}</div>
+  <div class="card"><h2>Profit by source</h2><p class="muted sm" style="margin-top:0">Where you bought it. Expenses that aren't tied to an item aren't included here.</p>${groupTable(groupStats(i => (i.source || '').trim(), repYear), 'Source')}</div>
+  <div class="card"><h2>Best flips</h2>${best.length ? flipTable(best) : '<div class="empty">Nothing sold in this period yet.</div>'}</div>
+  ${worst.length ? `<div class="card"><h2>Worst flips</h2>${flipTable(worst)}</div>` : ''}`;
+}
+
+/* ---------- tax summary + CSV ---------- */
+function taxData(yr){
+  const inY = d => (d || '').slice(0, 4) === yr;
+  const sold = S.items.filter(i => i.status === 'sold' && i.sale && inY(i.sale.date));
+  const t = {n:sold.length, gross:0, shipPass:0, fees:0, shipOut:0, cogs:0, profit:0, plat:{}};
+  for (const it of sold) {
+    const x = it.sale; t.gross += num(x.price); t.shipPass += num(x.shipCharged); t.fees += num(x.fee); t.shipOut += num(x.shipCost); t.cogs += basis(it); t.profit += itemProfit(it);
+    const p = t.plat[x.platform] || (t.plat[x.platform] = {n:0, gross:0, ship:0, fees:0});
+    p.n++; p.gross += num(x.price); p.ship += num(x.shipCharged); p.fees += num(x.fee);
+  }
+  const ex = S.expenses.filter(e => inY(e.date)), by = {};
+  ex.forEach(e => { by[e.category] = (by[e.category] || 0) + num(e.amount); });
+  t.exp = ex.reduce((a, e) => a + num(e.amount), 0); t.by = by; t.net = t.profit - t.exp;
+  return {t, sold, ex};
+}
+function viewTax(){
+  const {t} = taxData(taxYear);
+  const row = (l, v, o = {}) => `<tr><td style="${o.ind ? 'padding-left:24px;' : ''}${o.b ? 'font-weight:600' : ''}">${l}</td><td class="n ${o.c || ''}" style="${o.b ? 'font-weight:600' : ''}">${v}</td></tr>`;
+  const plats = Object.entries(t.plat);
+  return `<div class="toolbar"><span class="muted">Tax year:</span><select id="fTaxYear">${allYears().map(y => `<option ${y === taxYear ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
+  <div class="card"><h2>${esc(taxYear)} summary</h2>
+    <table style="max-width:560px">
+      ${row('Gross sales (item prices)', money(t.gross))}
+      ${row('− Platform fees', money(-t.fees))}
+      ${row('− Extra shipping you paid', money(-t.shipOut))}
+      ${row('− Cost of items sold (including repairs and upgrades)', money(-t.cogs))}
+      ${row('Profit on items', money(t.profit), {b:1, c:cls(t.profit)})}
+      ${row('− Other expenses', money(-t.exp))}
+      ${Object.entries(t.by).sort((a, b) => b[1] - a[1]).map(([k, v]) => row(esc(k), money(-v), {ind:1})).join('')}
+      ${row('Net profit', money(t.net), {b:1, c:cls(t.net)})}
+    </table>
+    <p class="muted sm" style="margin:10px 0 0">${t.n} item${t.n === 1 ? '' : 's'} sold. Shipping buyers paid (${money(t.shipPass)}) goes straight to the labels, so it isn't counted above. Items you traded away aren't counted until you sell what you got.</p></div>
+  <div class="card"><h2>Sales by platform</h2>${plats.length ? `<div class="tablewrap"><table><tr><th>Platform</th><th class="n">Sold</th><th class="n">Item sales</th><th class="n">Shipping buyers paid</th><th class="n">Item sales + shipping</th><th class="n">Fees</th></tr>
+    ${plats.map(([k, p]) => `<tr><td>${esc(k)}</td><td class="n">${p.n}</td><td class="n">${money(p.gross)}</td><td class="n">${money(p.ship)}</td><td class="n">${money(p.gross + p.ship)}</td><td class="n">${money(p.fees)}</td></tr>`).join('')}</table></div>
+    <p class="muted sm" style="margin:10px 0 0">If a platform sends you a tax form, its gross total may include buyer shipping, so compare it to the "item sales + shipping" column.</p>` : '<div class="empty">No sales in this year.</div>'}</div>
+  <div class="card"><h2>Download</h2><div class="row"><button class="ghost" data-act="csv-sales">Sales ${esc(taxYear)} (CSV)</button><button class="ghost" data-act="csv-exp">Expenses ${esc(taxYear)} (CSV)</button><button class="ghost" data-act="csv-inv">All inventory (CSV)</button></div></div>
+  <p class="muted sm">This is a summary of your own records, not tax advice. Whether this counts as a hobby or a business, and what you can deduct, depends on your situation and local rules, so check with a tax professional.</p>`;
+}
+const csvCell = v => {
+  if (typeof v === 'number') return String(Math.round(v * 100) / 100);
+  let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+  return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+};
+const toCsv = rows => '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+function download(name, text, type){
+  const url = URL.createObjectURL(new Blob([text], {type:type || 'text/csv'}));
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
+}
+function csvSales(){
+  const {sold} = taxData(taxYear);
+  const rows = [['Item', 'Category', 'Source', 'Serial', 'Date bought', 'Date sold', 'Platform', 'Sale price', 'Buyer shipping (passes to label)', 'Fee', 'Extra shipping paid', 'You kept', 'Cost incl. repairs', 'Profit', 'Days held', 'Bundle']]
+    .concat(sold.sort((a, b) => a.sale.date.localeCompare(b.sale.date)).map(i => { const x = i.sale; return [i.name, i.category || '', i.source || '', i.serial || '', i.buyDate, x.date, x.platform, num(x.price), num(x.shipCharged), num(x.fee), num(x.shipCost), saleNet(x), basis(i), itemProfit(i), Math.max(0, daysBetween(i.buyDate, x.date)), x.bundleId ? 'yes' : '']; }));
+  download('sales-' + taxYear + '.csv', toCsv(rows));
+}
+function csvExpenses(){
+  const {ex} = taxData(taxYear);
+  download('expenses-' + taxYear + '.csv', toCsv([['Date', 'Description', 'Category', 'Amount']].concat(ex.sort((a, b) => a.date.localeCompare(b.date)).map(e => [e.date, e.desc, e.category, num(e.amount)]))));
+}
+function csvInventory(){
+  const rows = [['Item', 'Category', 'Source', 'Serial', 'Date acquired', 'Status', 'Cost incl. repairs', 'List price', 'Date listed', 'Notes']]
+    .concat(S.items.map(i => [i.name, i.category || '', i.source || '', i.serial || '', i.buyDate, i.status === 'stock' && i.listing ? 'listed' : i.status, basis(i), i.listing ? num(i.listing.price) : '', i.listing ? i.listing.date : '', i.notes || '']));
+  download('inventory-' + today() + '.csv', toCsv(rows));
+}
+
+function ghCard(){
+  const c = gh.cfg();
+  return `<div class="card"><h2>GitHub sync</h2>
+    <p class="muted" style="margin-top:0">Use a fine-grained token limited to your tracker repo (Repository permissions → Contents: Read and write). The token stays in this browser only and is never written to your data file. Your repo is public, so anyone can read <code>data.json</code>.</p>
     <div class="two"><label>Repo owner (your username)<input id="gOwner" value="${esc(c.owner)}" autocomplete="off"></label>
     <label>Repo name<input id="gRepo" value="${esc(c.repo)}" autocomplete="off"></label></div>
     <div class="two"><label>Branch<input id="gBranch" value="${esc(c.branch || 'main')}"></label>
     <label>File path<input id="gPath" value="${esc(c.path || 'data.json')}"></label></div>
     <label>Token<input id="gToken" type="password" value="${esc(c.token)}" autocomplete="off"></label>
-    <div class="row"><button class="primary" data-act="save-gh">Save and pull</button><button class="ghost" data-act="pull">Pull now</button><button class="ghost" data-act="push">Push now</button></div></div>
+    <div class="row"><button class="primary" data-act="save-gh">Save and pull</button><button class="ghost" data-act="pull">Pull now</button><button class="ghost" data-act="push">Push now</button></div></div>`;
+}
+function shareCard(){
+  return `<div class="card"><h2>Share (read-only)</h2>
+    <p class="muted" style="margin-top:0">Anyone with this link can look at your numbers but can't change anything. Visitors who don't have your token only ever get the read-only view. Because your repo is public, the data is readable by anyone who finds the repo anyway.</p>
+    <label>Link<input readonly id="shareLink" value="${esc(shareLink())}" onclick="this.select()"></label>
+    <div class="row"><button class="ghost" data-act="copy-link">Copy link</button><a class="btn" style="text-decoration:none;background:none;color:var(--ink);border:1px solid var(--line)" href="?view">Preview read-only</a></div></div>`;
+}
+function viewSignin(){
+  return `<div class="card"><p style="margin:0">This page is read-only for visitors. If you're the owner, enter your GitHub details and token below to edit from this device.</p></div>${ghCard()}`;
+}
+function viewSettings(){
+  const c = gh.cfg(), s = S.settings;
+  return `<div class="card"><h2>Fees and alerts</h2>
+    <div class="two"><label>HopUp fee (% of item price + shipping)<input id="sFee" type="number" step="0.1" min="0" value="${s.feePct}"></label>
+    <label>Stale after (days)<input id="sStale" type="number" min="1" value="${s.staleDays}"></label></div>
+    <label>Item categories (one per line)<textarea id="sCats" rows="8">${esc(s.categories.join('\n'))}</textarea></label>
+    <button class="primary" data-act="save-settings">Save</button></div>
+  ${ghCard()}${shareCard()}
   <div class="card"><h2>Backup</h2><div class="row"><button class="ghost" data-act="export">Download backup (JSON)</button>
     <label class="btn" style="margin:0;display:inline-block;cursor:pointer;background:none;color:var(--ink);border:1px solid var(--line)">Import backup<input type="file" id="importFile" accept="application/json" hidden></label></div></div>`;
 }
 
 /* ---------- dialogs ---------- */
 const dlg = $('#dlg');
-const openDlg = h => { dlg.innerHTML = h; dlg.showModal(); };
+const openDlg = h => { dlg.innerHTML = h; if (!dlg.open) dlg.showModal(); };
 const closeDlg = () => dlg.close();
 const val = (f, n) => f.elements[n] ? f.elements[n].value : '';
 
@@ -346,12 +615,12 @@ function itemForm(id){
   pendingPhoto = null;
   const it = id ? S.items.find(x => x.id === id) : {buyDate:today(), acquiredVia:'purchase'};
   const trade = it.acquiredVia === 'trade';
-  const cats = [...new Set(S.items.map(i => i.category).filter(Boolean))];
   openDlg(`<form data-form="item" data-id="${id || ''}"><h2>${id ? 'Edit item' : 'Add item'}</h2>
     <label>Name<input name="name" required value="${esc(it.name)}"></label>
-    <div class="two"><label>Category<input name="category" list="cats" value="${esc(it.category)}"><datalist id="cats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+    <div class="two"><label>Category${catSelect('category', it.category)}</label>
     <label>Where you bought it<input name="source" value="${esc(it.source)}"></label></div>
-    <label>Date acquired<input type="date" name="buyDate" required value="${esc(it.buyDate)}"></label>
+    <div class="two"><label>Date acquired<input type="date" name="buyDate" required value="${esc(it.buyDate)}"></label>
+    <label>Serial number<input name="serial" value="${esc(it.serial)}"></label></div>
     ${trade ? `<label>Cost basis ($)<input type="number" step="0.01" name="tradeBasis" value="${num(it.tradeBasis)}"></label>` :
       `<div class="two"><label>Price paid ($)<input type="number" step="0.01" min="0" name="buyPrice" required value="${it.buyPrice ?? ''}"></label>
       <label>Shipping / tax paid ($)<input type="number" step="0.01" min="0" name="buyShip" value="${it.buyShip ?? 0}"></label></div>`}
@@ -363,7 +632,7 @@ function itemForm(id){
 
 function sellForm(id){
   const it = S.items.find(x => x.id === id), s = it.sale, pct = num(S.settings.feePct);
-  const d = s || {date:today(), platform:'HopUp', price:'', shipCharged:0, fee:0, shipCost:0};
+  const d = s || {date:today(), platform:'HopUp', price:it.listing ? it.listing.price : '', shipCharged:it.listing ? num(it.listing.ship) : 0, fee:0, shipCost:0};
   openDlg(`<form data-form="sell" data-id="${id}"><h2>${s ? 'Edit sale' : 'Sell'}: ${esc(it.name)}</h2>
     <div class="two"><label>Sale date<input type="date" name="date" required value="${esc(d.date)}"></label>
     <label>Platform<select name="platform">${PLATFORMS.map(p => `<option ${p === d.platform ? 'selected' : ''}>${p}</option>`).join('')}</select></label></div>
@@ -418,7 +687,77 @@ function tradeForm(){
   addInRow(); updateTrade();
 }
 function addInRow(){
-  $('#inRows').insertAdjacentHTML('beforeend', `<div class="inrow"><input name="inName" placeholder="Item name" required><input name="inValue" type="number" step="0.01" min="0" placeholder="Est. value $"><button type="button" class="ghost small" data-act="rm-in-row">✕</button></div>`);
+  $('#inRows').insertAdjacentHTML('beforeend', `<div class="inrow cat"><input name="inName" placeholder="Item name" required>${catSelect('inCat', '').replace('(none)', 'Category')}<input name="inValue" type="number" step="0.01" min="0" placeholder="Est. value $"><button type="button" class="ghost small" data-act="rm-in-row">✕</button></div>`);
+}
+
+function bundleForm(){
+  const stock = S.items.filter(i => i.status === 'stock');
+  if (stock.length < 2) { alert('You need at least two in-stock items to sell as a bundle.'); return; }
+  openDlg(`<form data-form="bundle"><h2>Sell bundle</h2>
+    <p class="muted sm" style="margin-top:0">One sale covering several items. The price, fee and shipping are split across them so each item still gets its own profit.</p>
+    <fieldset><legend>Items in the bundle</legend><div style="max-height:190px;overflow:auto">${stock.map(i => `<label class="chk"><input type="checkbox" name="b" value="${i.id}"> ${esc(i.name)} <span class="muted">(cost ${money(basis(i))}${i.listing ? ', listed ' + money(i.listing.price) : ''})</span></label>`).join('')}</div></fieldset>
+    <div class="two"><label>Sale date<input type="date" name="date" required value="${today()}"></label>
+    <label>Platform<select name="platform">${PLATFORMS.map(p => `<option>${p}</option>`).join('')}</select></label></div>
+    <div class="two"><label>Total price ($)<input type="number" step="0.01" min="0" name="price" required></label>
+    <label>Shipping the buyer paid ($)<input type="number" step="0.01" min="0" name="shipCharged" value="0"></label></div>
+    <div class="two"><label>Platform fee ($)<input type="number" step="0.01" min="0" name="fee" value="0" data-dirty="0"></label>
+    <label>Extra shipping you paid ($)<input type="number" step="0.01" min="0" name="shipCost" value="0"></label></div>
+    <label>Split the money across items by<select name="split"><option value="auto">Auto (list price if all are listed, otherwise cost)</option><option value="cost">Cost</option><option value="list">List price</option><option value="even">Evenly</option></select></label>
+    <div class="preview" id="bundlePreview"></div>
+    <div class="row"><button class="primary" type="submit">Save sale</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+  updateBundle($('form[data-form=bundle]'));
+}
+function updateBundle(f, changed){
+  if (changed === 'fee') f.elements.fee.dataset.dirty = 1;
+  const price = num(val(f, 'price')), ship = num(val(f, 'shipCharged'));
+  if (f.elements.fee.dataset.dirty !== '1') f.elements.fee.value = (val(f, 'platform') === 'HopUp' ? (price + ship) * num(S.settings.feePct) / 100 : 0).toFixed(2);
+  const ids = [...f.querySelectorAll('input[name=b]:checked')].map(c => c.value);
+  const cost = ids.reduce((a, id) => a + basis(S.items.find(x => x.id === id)), 0);
+  const net = price - num(val(f, 'fee')) - num(val(f, 'shipCost')), p = net - cost;
+  $('#bundlePreview').innerHTML = `${ids.length} item${ids.length === 1 ? '' : 's'} selected · cost ${money(cost)} · you keep <b>${money(net)}</b> · profit <b class="${cls(p)}">${money(p)}</b>`;
+}
+
+function listForm(id){
+  const it = S.items.find(x => x.id === id), L = it.listing || {};
+  const hist = (L.history || []).map(h => `${money(h.price)} <span class="muted">(${esc(h.date)})</span>`).join(' → ');
+  openDlg(`<form data-form="list" data-id="${id}"><h2>${it.listing ? 'Listing' : 'List'}: ${esc(it.name)}</h2>
+    <div class="two"><label>List price ($)<input type="number" step="0.01" min="0" name="price" required value="${L.price ?? ''}"></label>
+    <label>Date listed<input type="date" name="date" required value="${esc(L.date || today())}"></label></div>
+    <div class="two"><label>Est. shipping the buyer pays ($)<input type="number" step="0.01" min="0" name="ship" value="${L.ship ?? 0}"></label>
+    <label>Target profit ($)<input type="number" step="0.01" min="0" name="target" value="${S.settings.targetProfit ?? 10}"></label></div>
+    <div class="preview" id="listPreview"></div>
+    ${hist ? `<p class="sm" style="margin:0 0 12px">Price history: ${hist}</p>` : ''}
+    <div class="row"><button class="primary" type="submit">Save listing</button>${it.listing ? `<button type="button" class="ghost danger" data-act="unlist" data-id="${id}">Unlist</button>` : ''}<button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+  updateList($('form[data-form=list]'));
+}
+function updateList(f){
+  const it = S.items.find(x => x.id === f.dataset.id), b = basis(it), r = feeRate();
+  const P = num(val(f, 'price')), ship = num(val(f, 'ship')), T = num(val(f, 'target'));
+  const pOn = P - r * (P + ship) - b, pLoc = P - b;
+  $('#listPreview').innerHTML = `Your cost: <b>${money(b)}</b><br>
+    Break-even: <b>${money(beOnline(b, ship))}</b> online · <b>${money(b)}</b> local<br>
+    To make ${money(T)} profit, list at: <b>${money(beOnline(b + T, ship))}</b> online · <b>${money(up(b + T))}</b> local<br>
+    At ${money(P)}: online profit <b class="${cls(pOn)}">${money(pOn)}</b> · local profit <b class="${cls(pLoc)}">${money(pLoc)}</b>`;
+}
+
+function partsDlg(id){
+  const it = S.items.find(x => x.id === id), parts = it.parts || [];
+  openDlg(`<h2>Repairs &amp; upgrades: ${esc(it.name)}</h2>
+    ${parts.length ? `<div class="tablewrap"><table><tr><th>Date</th><th>What</th><th class="n">Cost</th><th></th></tr>${parts.map(p => `<tr><td>${esc(p.date)}</td><td>${esc(p.desc)}</td><td class="n">${money(p.amount)}</td><td class="n"><button class="ghost small danger" data-act="del-part" data-id="${id}" data-pid="${p.id}">✕</button></td></tr>`).join('')}</table></div><p>Total added to this item's cost: <b>${money(partsCost(it))}</b></p>` : '<p class="muted">Nothing added yet. Anything you add here raises the item\'s cost, so profit stays accurate.</p>'}
+    <form data-form="part" data-id="${id}"><div class="two"><label>What<input name="desc" required placeholder="e.g. new hop-up bucking"></label>
+    <label>Cost ($)<input type="number" step="0.01" min="0" name="amount" required></label></div>
+    <label>Date<input type="date" name="date" required value="${today()}"></label>
+    <div class="row"><button class="primary" type="submit">Add cost</button><button type="button" class="ghost" data-act="dlg-close">Done</button></div></form>`);
+}
+
+function expenseForm(id){
+  const e = id ? S.expenses.find(x => x.id === id) : {date:today(), category:EXP_CATS[0]};
+  openDlg(`<form data-form="expense" data-id="${id || ''}"><h2>${id ? 'Edit expense' : 'Add expense'}</h2>
+    <div class="two"><label>Date<input type="date" name="date" required value="${esc(e.date)}"></label>
+    <label>Amount ($)<input type="number" step="0.01" min="0" name="amount" required value="${e.amount ?? ''}"></label></div>
+    <label>Category<select name="category">${EXP_CATS.map(c => `<option ${c === e.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    <label>Description<input name="desc" required value="${esc(e.desc)}" placeholder="e.g. 5,000 BBs for testing"></label>
+    <div class="row"><button class="primary" type="submit">Save</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
 }
 function tradeBasisTotal(f){
   const out = [...f.querySelectorAll('input[name=out]:checked')].reduce((a, c) => a + num(c.dataset.basis), 0);
@@ -432,7 +771,7 @@ const handlers = {
     const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
     const id = f.dataset.id;
     const it = id ? S.items.find(x => x.id === id) : {id:uid(), status:'stock', acquiredVia:'purchase'};
-    it.name = val(f, 'name').trim(); it.category = val(f, 'category').trim(); it.source = val(f, 'source').trim();
+    it.name = val(f, 'name').trim(); it.category = val(f, 'category').trim(); it.source = val(f, 'source').trim(); it.serial = val(f, 'serial').trim();
     it.buyDate = val(f, 'buyDate'); it.notes = val(f, 'notes').trim();
     if (it.acquiredVia === 'trade') it.tradeBasis = num(val(f, 'tradeBasis'));
     else { it.buyPrice = num(val(f, 'buyPrice')); it.buyShip = num(val(f, 'buyShip')); }
@@ -450,9 +789,46 @@ const handlers = {
     it.sale = {date:val(f, 'date'), platform:val(f, 'platform'), price:num(val(f, 'price')), shipCharged:num(val(f, 'shipCharged')), fee:num(val(f, 'fee')), shipCost:num(val(f, 'shipCost'))};
     closeDlg(); save();
   },
+  bundle(f){
+    const ids = [...f.querySelectorAll('input[name=b]:checked')].map(c => c.value);
+    if (ids.length < 2) { alert('Pick at least two items for a bundle.'); return; }
+    const items = ids.map(id => S.items.find(x => x.id === id)), mode = val(f, 'split');
+    const useList = mode === 'list' || (mode === 'auto' && items.every(i => i.listing && num(i.listing.price) > 0));
+    let w = mode === 'even' ? items.map(() => 1) : items.map(i => useList && i.listing && num(i.listing.price) > 0 ? num(i.listing.price) : Math.max(0, basis(i)));
+    let ws = w.reduce((a, b) => a + b, 0);
+    if (!(ws > 0)) { w = items.map(() => 1); ws = items.length; }
+    const tot = {price:num(val(f, 'price')), shipCharged:num(val(f, 'shipCharged')), fee:num(val(f, 'fee')), shipCost:num(val(f, 'shipCost'))};
+    const used = {price:0, shipCharged:0, fee:0, shipCost:0}, bid = uid(), date = val(f, 'date'), platform = val(f, 'platform');
+    items.forEach((it, i) => {
+      const last = i === items.length - 1, sale = {date, platform, bundleId:bid};
+      for (const k of Object.keys(tot)) { const v = last ? +(tot[k] - used[k]).toFixed(2) : +(tot[k] * w[i] / ws).toFixed(2); used[k] += v; sale[k] = v; }
+      it.status = 'sold'; it.sale = sale;
+    });
+    closeDlg(); save();
+  },
+  list(f){
+    const it = S.items.find(x => x.id === f.dataset.id), price = num(val(f, 'price')), date = val(f, 'date');
+    const hist = it.listing && it.listing.history ? it.listing.history.slice() : [];
+    if (!hist.length) hist.push({date, price}); else if (price !== hist[hist.length - 1].price) hist.push({date:today(), price});
+    it.listing = {price, date, ship:num(val(f, 'ship')), history:hist};
+    S.settings.targetProfit = num(val(f, 'target'));
+    closeDlg(); save();
+  },
+  part(f){
+    const it = S.items.find(x => x.id === f.dataset.id);
+    (it.parts = it.parts || []).push({id:uid(), date:val(f, 'date'), desc:val(f, 'desc').trim(), amount:num(val(f, 'amount'))});
+    save(); partsDlg(it.id);
+  },
+  expense(f){
+    const id = f.dataset.id, e = id ? S.expenses.find(x => x.id === id) : {id:uid()};
+    e.date = val(f, 'date'); e.amount = num(val(f, 'amount')); e.category = val(f, 'category'); e.desc = val(f, 'desc').trim();
+    if (!id) S.expenses.push(e);
+    closeDlg(); save();
+  },
   lot(f){
     const names = [...f.querySelectorAll('input[name=inName]')].map(i => i.value.trim());
     const vals = [...f.querySelectorAll('input[name=inValue]')].map(i => num(i.value));
+    const cats = [...f.querySelectorAll('select[name=inCat]')].map(x => x.value);
     const price = num(val(f, 'lotPrice')), ship = num(val(f, 'lotShip')), vsum = vals.reduce((a, b) => a + b, 0);
     const lid = uid(); let usedP = 0, usedS = 0;
     names.forEach((n, i) => {
@@ -460,7 +836,7 @@ const handlers = {
       const bp = last ? +(price - usedP).toFixed(2) : +(price * share).toFixed(2);
       const bs = last ? +(ship - usedS).toFixed(2) : +(ship * share).toFixed(2);
       usedP += bp; usedS += bs;
-      S.items.push({id:uid(), name:n, category:'', source:val(f, 'source').trim(), buyDate:val(f, 'date'), buyPrice:bp, buyShip:bs, status:'stock', acquiredVia:'purchase', lotId:lid, notes:''});
+      S.items.push({id:uid(), name:n, category:cats[i] || '', source:val(f, 'source').trim(), buyDate:val(f, 'date'), buyPrice:bp, buyShip:bs, status:'stock', acquiredVia:'purchase', lotId:lid, notes:''});
     });
     closeDlg(); save();
   },
@@ -469,10 +845,11 @@ const handlers = {
     if (!outIds.length) { alert('Pick at least one item you gave up.'); return; }
     const names = [...f.querySelectorAll('input[name=inName]')].map(i => i.value.trim());
     const vals = [...f.querySelectorAll('input[name=inValue]')].map(i => num(i.value));
+    const cats = [...f.querySelectorAll('select[name=inCat]')].map(x => x.value);
     const total = tradeBasisTotal(f), vsum = vals.reduce((a, b) => a + b, 0), tid = uid(), date = val(f, 'date');
     const inIds = names.map((n, i) => {
       const share = vsum > 0 ? vals[i] / vsum : 1 / names.length;
-      const it = {id:uid(), name:n, category:'', source:'Trade', buyDate:date, status:'stock', acquiredVia:'trade', tradeBasis:+(total * share).toFixed(2), tradeId:tid, notes:''};
+      const it = {id:uid(), name:n, category:cats[i] || '', source:'Trade', buyDate:date, status:'stock', acquiredVia:'trade', tradeBasis:+(total * share).toFixed(2), tradeId:tid, notes:''};
       S.items.push(it); return it.id;
     });
     outIds.forEach(id => { const it = S.items.find(x => x.id === id); it.status = 'traded'; it.tradeId = tid; });
@@ -482,9 +859,11 @@ const handlers = {
 };
 
 /* ---------- events ---------- */
-document.addEventListener('submit', e => { const f = e.target.closest('[data-form]'); if (f) { e.preventDefault(); handlers[f.dataset.form](f); } });
+document.addEventListener('submit', e => { const f = e.target.closest('[data-form]'); if (f) { e.preventDefault(); if (!readOnly()) handlers[f.dataset.form](f); } });
 document.addEventListener('input', e => {
   const f = e.target.closest('form[data-form=sell]'); if (f) updateSell(f, e.target.name);
+  if (e.target.closest('form[data-form=list]')) updateList(e.target.closest('form'));
+  if (e.target.closest('form[data-form=bundle]')) updateBundle(e.target.closest('form'), e.target.name);
   if (e.target.closest('form[data-form=trade]')) updateTrade();
   if (e.target.closest('form[data-form=lot]')) updateLot();
   if (e.target.id === 'fQ') { invFilter.q = e.target.value; $('#invTable').innerHTML = invTable(); }
@@ -496,16 +875,33 @@ document.addEventListener('change', e => {
     resizeImage(e.target.files[0]).then(async b => { const d = await blobToDataUrl(b); pendingPhoto = {b64:d.split(',')[1]}; $('#photoPrev').innerHTML = `<img class="thumb big" src="${d}" alt="">`; })
       .catch(err => { pendingPhoto = null; alert(err.message); });
   }
-  if (e.target.id === 'fStatus') { invFilter.status = e.target.value; $('#invTable').innerHTML = invTable(); }
+  const fk = {fStatus:'status', fCat:'cat', fSrc:'src', fSort:'sort'}[e.target.id];
+  if (fk) { invFilter[fk] = e.target.value; $('#invTable').innerHTML = invTable(); }
+  if (e.target.id === 'fYear') { repYear = e.target.value; render(); }
+  if (e.target.id === 'fTaxYear') { taxYear = e.target.value; render(); }
   if (e.target.id === 'importFile') importFile(e.target.files[0]);
 });
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const id = b.dataset.id, a = b.dataset.act;
+  if (readOnly() && !RO_OK.has(a)) return;
   if (a === 'tab') { view = b.dataset.v; render(); }
   else if (a === 'add-item') itemForm();
   else if (a === 'edit-item') itemForm(id);
   else if (a === 'add-lot') lotForm();
+  else if (a === 'csv-sales') csvSales();
+  else if (a === 'csv-exp') csvExpenses();
+  else if (a === 'csv-inv') csvInventory();
+  else if (a === 'copy-link') { const l = shareLink(); if (navigator.clipboard) navigator.clipboard.writeText(l).then(() => setStatus('Link copied ✓')).catch(() => $('#shareLink').select()); else $('#shareLink').select(); }
+  else if (a === 'sell-bundle') bundleForm();
+  else if (a === 'undo') { if (!undoStack.length) return; S = normalize(JSON.parse(undoStack.pop())); closeDlg(); save(true); }
+  else if (a === 'list') listForm(id);
+  else if (a === 'unlist') { delete S.items.find(x => x.id === id).listing; closeDlg(); save(); }
+  else if (a === 'costs') partsDlg(id);
+  else if (a === 'del-part') { const it = S.items.find(x => x.id === id); it.parts = (it.parts || []).filter(p => p.id !== b.dataset.pid); save(); partsDlg(id); }
+  else if (a === 'add-expense') expenseForm();
+  else if (a === 'edit-expense') expenseForm(id);
+  else if (a === 'del-expense') { if (confirm('Delete this expense?')) { S.expenses = S.expenses.filter(x => x.id !== id); save(); } }
   else if (a === 'view-photo') { const it = S.items.find(x => x.id === id); openDlg(`<h2>${esc(it.name)}</h2><img src="${esc(photoUrl(it.photo))}" alt="" style="max-width:100%;border-radius:6px"><div class="row" style="margin-top:12px"><button class="ghost" data-act="dlg-close">Close</button></div>`); }
   else if (a === 'sell') sellForm(id);
   else if (a === 'unsell') { const it = S.items.find(x => x.id === id); it.status = 'stock'; delete it.sale; closeDlg(); save(); }
@@ -513,7 +909,7 @@ document.addEventListener('click', async e => {
     const it = S.items.find(x => x.id === id);
     if (it.status === 'traded') return alert('This item was traded away. Undo that trade first.');
     if (it.acquiredVia === 'trade') return alert('This item came from a trade. Undo the trade on the Trades tab instead.');
-    if (confirm('Delete "' + it.name + '"? This changes your totals.')) { const ph = it.photo; S.items = S.items.filter(x => x.id !== id); if (ph) await deletePhoto(ph); save(); }
+    if (confirm('Delete "' + it.name + '"? This changes your totals.')) { S.items = S.items.filter(x => x.id !== id); save(); }
   }
   else if (a === 'new-trade') tradeForm();
   else if (a === 'add-in-row') { addInRow(); updateLot(); }
@@ -528,7 +924,11 @@ document.addEventListener('click', async e => {
     S.trades = S.trades.filter(x => x.id !== id); save();
   }
   else if (a === 'dlg-close') closeDlg();
-  else if (a === 'save-settings') { S.settings.feePct = num($('#sFee').value); S.settings.staleDays = Math.max(1, num($('#sStale').value) || 30); save(); }
+  else if (a === 'save-settings') {
+    S.settings.feePct = num($('#sFee').value); S.settings.staleDays = Math.max(1, num($('#sStale').value) || 30);
+    const cats = $('#sCats').value.split('\n').map(x => x.trim()).filter(Boolean);
+    S.settings.categories = cats.length ? [...new Set(cats)] : DEFAULT_CATS.slice(); save();
+  }
   else if (a === 'save-gh') { saveGh(); pull(); }
   else if (a === 'pull') { saveGh(); pull(); }
   else if (a === 'push') { saveGh(); if (!sha) {} push(); }
@@ -548,8 +948,9 @@ function importFile(file){
 }
 
 /* ---------- start ---------- */
+snap = JSON.stringify(S);
 render();
-if (gh.ok()) pull(); else setStatus('Saved in this browser only. Add GitHub details in Settings to sync.');
+if (gh.ok()) pull(); else pullPublic();
 </script>
 </body>
 </html>
