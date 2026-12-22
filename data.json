@@ -2,7 +2,25 @@
   "version": 1,
   "settings": {
     "feePct": 10,
-    "staleDays": 30
+    "staleDays": 30,
+    "targetProfit": 30,
+    "categories": [
+      "Sniper",
+      "Spring",
+      "GBB",
+      "GBBR",
+      "AEG",
+      "LPAEG",
+      "HPA",
+      "Optics",
+      "Magazines",
+      "Batteries & chargers",
+      "Gear",
+      "BBs & ammo",
+      "Parts & upgrades",
+      "Attachments",
+      "Other"
+    ]
   },
   "items": [
     {
@@ -16,7 +34,18 @@
       "status": "stock",
       "acquiredVia": "purchase",
       "lotId": "y8vvi9pmxns0bnl",
-      "notes": ""
+      "notes": "",
+      "listing": {
+        "price": 70,
+        "date": "2026-12-12",
+        "ship": 0,
+        "history": [
+          {
+            "date": "2026-12-12",
+            "price": 70
+          }
+        ]
+      }
     },
     {
       "id": "pgtit80mxns0bnl",
@@ -294,5 +323,6 @@
       "photo": "photos/8848afjmxs9uhp4.jpg"
     }
   ],
-  "trades": []
+  "trades": [],
+  "expenses": []
 }
