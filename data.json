@@ -3,7 +3,7 @@
   "settings": {
     "feePct": 10,
     "staleDays": 30,
-    "targetProfit": 4,
+    "targetProfit": 6,
     "categories": [
       "Sniper",
       "Spring",
@@ -94,13 +94,17 @@
       "lotId": "y8vvi9pmxns0bnl",
       "notes": "",
       "listing": {
-        "price": 15.99,
-        "date": "2026-12-22",
+        "price": 15,
+        "date": "2026-12-17",
         "ship": 0,
         "history": [
           {
             "date": "2026-12-22",
             "price": 15.99
+          },
+          {
+            "date": "2026-12-22",
+            "price": 15
           }
         ]
       }
