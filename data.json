@@ -356,7 +356,7 @@
     },
     {
       "id": "3334quymxs9uhp4",
-      "status": "stock",
+      "status": "sold",
       "acquiredVia": "purchase",
       "name": "Gas Blowback Co2 P365",
       "category": "GBB",
@@ -366,7 +366,15 @@
       "buyPrice": 23,
       "buyShip": 0,
       "photo": "photos/8848afjmxs9uhp4.jpg",
-      "serial": "25J0929-5"
+      "serial": "25J0929-5",
+      "sale": {
+        "date": "2026-12-23",
+        "platform": "HopUp",
+        "price": 60,
+        "shipCharged": 0,
+        "fee": 6,
+        "shipCost": 8.51
+      }
     }
   ],
   "trades": [],
