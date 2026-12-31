@@ -415,5 +415,13 @@
   ],
   "trades": [],
   "expenses": [],
-  "supplies": []
+  "supplies": [
+    {
+      "id": "yplzts6myc0nguc",
+      "log": [],
+      "name": "12g CO2 Cartridge",
+      "unit": "cartridges",
+      "low": 2
+    }
+  ]
 }
