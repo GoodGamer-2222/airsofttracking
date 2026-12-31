@@ -466,7 +466,16 @@
     },
     {
       "id": "hbiqxnfmyc0r29y",
-      "log": [],
+      "log": [
+        {
+          "id": "b627r1hmyc0rjar",
+          "date": "2026-11-16",
+          "type": "add",
+          "qty": 1,
+          "cost": 0,
+          "note": "Came with sniper bundle"
+        }
+      ],
       "name": "BBs 0.12g",
       "unit": "bottles",
       "low": 0
