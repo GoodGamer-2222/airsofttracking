@@ -31,7 +31,7 @@
       "buyDate": "2026-11-10",
       "buyPrice": 30,
       "buyShip": 0,
-      "status": "stock",
+      "status": "sold",
       "acquiredVia": "purchase",
       "lotId": "y8vvi9pmxns0bnl",
       "notes": "",
@@ -45,6 +45,14 @@
             "price": 70
           }
         ]
+      },
+      "sale": {
+        "date": "2026-12-29",
+        "platform": "HopUp",
+        "price": 65,
+        "shipCharged": 0,
+        "fee": 6.5,
+        "shipCost": 23.23
       }
     },
     {
