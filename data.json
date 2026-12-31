@@ -463,6 +463,13 @@
       "name": "Novristch .25 Bio BBs",
       "unit": "bags",
       "low": 0
+    },
+    {
+      "id": "hbiqxnfmyc0r29y",
+      "log": [],
+      "name": "BBs 0.12g",
+      "unit": "bottles",
+      "low": 0
     }
   ]
 }
