@@ -418,7 +418,16 @@
   "supplies": [
     {
       "id": "yplzts6myc0nguc",
-      "log": [],
+      "log": [
+        {
+          "id": "skh1tnamyc0o4a3",
+          "date": "2026-12-27",
+          "type": "add",
+          "qty": 4,
+          "cost": 0,
+          "note": "Free with the P365"
+        }
+      ],
       "name": "12g CO2 Cartridge",
       "unit": "cartridges",
       "low": 2
