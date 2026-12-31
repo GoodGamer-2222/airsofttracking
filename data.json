@@ -447,6 +447,13 @@
       "name": "12g CO2 Cartridge",
       "unit": "cartridges",
       "low": 2
+    },
+    {
+      "id": "ftudduomyc0pn4u",
+      "log": [],
+      "name": "Novristch .25 Bio BBs",
+      "unit": "bags",
+      "low": 0
     }
   ]
 }
