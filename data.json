@@ -385,6 +385,32 @@
         "fee": 6,
         "shipCost": 8.51
       }
+    },
+    {
+      "id": "v86i608myc08b84",
+      "name": "Elite Force / Umarex Tri-Shot Semi-Auto CO2 Shotgun BNIB",
+      "category": "NBB",
+      "source": "HopUp",
+      "buyDate": "2026-12-29",
+      "buyPrice": 60,
+      "buyShip": 12.5,
+      "status": "stock",
+      "acquiredVia": "purchase",
+      "lotId": "6bi3hhtmyc08b84",
+      "notes": ""
+    },
+    {
+      "id": "hdfo5jzmyc08b84",
+      "name": "Licensed Colt M4 AEG BNIB",
+      "category": "AEG",
+      "source": "HopUp",
+      "buyDate": "2026-12-29",
+      "buyPrice": 0,
+      "buyShip": 0,
+      "status": "personal",
+      "acquiredVia": "purchase",
+      "lotId": "6bi3hhtmyc08b84",
+      "notes": ""
     }
   ],
   "trades": [],
