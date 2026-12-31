@@ -104,12 +104,12 @@ function b64dec(b64){ const bin = atob(b64.replace(/\s/g, '')); const bytes = Ui
 /* ---------- state ---------- */
 const DEFAULT_CATS = ['Sniper','Spring','GBB','GBBR','AEG','LPAEG','HPA','Optics','Magazines','Batteries & chargers','Gear','BBs & ammo','Parts & upgrades','Attachments','Other'];
 const EXP_CATS = ['Testing BBs & ammo','Green gas / CO2','Batteries','Packing supplies','Tools','Mileage / fuel','Fees & subscriptions','Other'];
-const blank = () => ({version:1, settings:{feePct:10, staleDays:30}, items:[], trades:[], expenses:[]});
+const blank = () => ({version:1, settings:{feePct:10, staleDays:30}, items:[], trades:[], expenses:[], supplies:[]});
 function normalize(d){
   const s = Object.assign(blank(), d || {});
   s.settings = Object.assign({feePct:10, staleDays:30, targetProfit:10, categories:DEFAULT_CATS.slice()}, s.settings || {});
   if (!s.settings.categories || !s.settings.categories.length) s.settings.categories = DEFAULT_CATS.slice();
-  s.items = s.items || []; s.trades = s.trades || []; s.expenses = s.expenses || [];
+  s.items = s.items || []; s.trades = s.trades || []; s.expenses = s.expenses || []; s.supplies = s.supplies || [];
   return s;
 }
 let S = normalize(JSON.parse(localStorage.getItem('ag_data') || 'null'));
@@ -144,7 +144,7 @@ const gh = {
 };
 const forceView = new URLSearchParams(location.search).has('view');
 const readOnly = () => forceView || !gh.ok();
-const RO_OK = new Set(['tab', 'view-photo', 'dlg-close', 'save-gh', 'pull', 'csv-sales', 'csv-exp', 'csv-inv']);
+const RO_OK = new Set(['tab', 'view-photo', 'sup-history', 'dlg-close', 'save-gh', 'pull', 'csv-sales', 'csv-exp', 'csv-inv']);
 function hostSource(){
   const h = location.hostname;
   if (!h.endsWith('.github.io')) return null;
@@ -271,7 +271,7 @@ async function deletePhoto(path){
 function stats(yr){
   yr = yr || '';
   const inY = d => !yr || (d || '').slice(0, 4) === yr;
-  const st = {spent:0, gross:0, fees:0, shipOut:0, net:0, profit:0, soldBasis:0, soldCount:0, daysSum:0, invCost:0, invCount:0, stale:[], cashRec:0, parts:0, listed:0, listedValue:0, overhead:0};
+  const st = {spent:0, gross:0, fees:0, shipOut:0, net:0, profit:0, soldBasis:0, soldCount:0, daysSum:0, invCost:0, invCount:0, stale:[], cashRec:0, parts:0, listed:0, listedValue:0, overhead:0, personal:0, personalCount:0};
   const sd = S.settings.staleDays;
   for (const it of S.items) {
     if (it.acquiredVia !== 'trade' && inY(it.buyDate)) st.spent += baseCost(it);
@@ -283,6 +283,8 @@ function stats(yr){
         st.net += saleNet(s); st.profit += itemProfit(it); st.soldBasis += basis(it); st.soldCount++;
         st.daysSum += Math.max(0, daysBetween(it.buyDate, s.date));
       }
+    } else if (it.status === 'personal') {
+      st.personal += basis(it); st.personalCount++;
     } else if (it.status === 'stock') {
       st.invCost += basis(it); st.invCount++;
       if (it.listing) { st.listed++; st.listedValue += num(it.listing.price); }
@@ -299,7 +301,7 @@ function stats(yr){
 }
 
 /* ---------- views ---------- */
-const TABS = [['dash','Dashboard'],['inv','Inventory'],['trades','Trades'],['expenses','Expenses'],['reports','Reports'],['tax','Tax'],['settings','Settings']];
+const TABS = [['dash','Dashboard'],['inv','Inventory'],['trades','Trades'],['expenses','Expenses'],['supplies','Supplies'],['reports','Reports'],['tax','Tax'],['settings','Settings']];
 function renderNav(){
   const ro = readOnly();
   $('#nav').innerHTML = TABS.filter(([k]) => !(ro && k === 'settings')).map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-act="tab" data-v="${k}">${l}</button>`).join('')
@@ -309,7 +311,7 @@ function roBanner(){
   if (!readOnly()) return '';
   return `<div class="card" style="padding:10px 14px"><b>Read-only view.</b> You can look around but not change anything.${gh.ok() ? ' <span class="muted">(Preview mode: open the normal link to edit.)</span>' : ' <span class="muted">Owner? Use "Owner sign-in" above.</span>'}</div>`;
 }
-function render(){ document.body.classList.toggle('ro', readOnly()); renderNav(); { const ub = $('#undoBtn'); if (ub) ub.disabled = !undoStack.length; } $('#app').innerHTML = roBanner() + ({dash:viewDash, inv:viewInv, trades:viewTrades, expenses:viewExpenses, reports:viewReports, tax:viewTax, settings:(readOnly() ? viewSignin : viewSettings)})[view](); }
+function render(){ document.body.classList.toggle('ro', readOnly()); renderNav(); { const ub = $('#undoBtn'); if (ub) ub.disabled = !undoStack.length; } $('#app').innerHTML = roBanner() + ({dash:viewDash, inv:viewInv, trades:viewTrades, expenses:viewExpenses, supplies:viewSupplies, reports:viewReports, tax:viewTax, settings:(readOnly() ? viewSignin : viewSettings)})[view](); }
 
 function stat(l, v, s, c){ return `<div class="stat"><div class="l">${l}</div><div class="v ${c || ''}">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`; }
 
@@ -321,7 +323,7 @@ function viewDash(){
     ${stat('Total spent', money(t.spent), 'purchases + repairs + trade cash')}
     ${stat('Net profit', money(t.netProfit), 'after ' + money(t.overhead) + ' in other expenses', cls(t.netProfit))}
     ${stat('Inventory at cost', money(t.invCost), t.invCount + ' item' + (t.invCount === 1 ? '' : 's') + ' in stock' + (repYear ? ' right now' : ''))}
-    ${stat('Net cash flow', money(t.cashFlow), (repYear ? 'cash in − cash out in this period' : 'cash in − cash out. Plus inventory = net profit'), cls(t.cashFlow))}
+    ${stat('Net cash flow', money(t.cashFlow), (repYear ? 'cash in − cash out in this period' : 'cash in − cash out. Plus inventory and kept items = net profit'), cls(t.cashFlow))}
   </div>
   <div class="grid">
     ${stat('Item profit', money(t.profit), t.soldCount + ' sold · ROI ' + t.roi.toFixed(1) + '%', cls(t.profit))}
@@ -334,10 +336,11 @@ function viewDash(){
     ${stat('Platform fees', money(t.fees))}
     ${stat('Extra shipping you paid', money(t.shipOut), 'out of pocket, beyond what buyers paid')}
     ${stat('Avg days to sell', t.soldCount ? t.avgDays.toFixed(1) : '–')}
+    ${stat('Kept for myself', money(t.personal), t.personalCount + ' item' + (t.personalCount === 1 ? '' : 's') + ' · cost, not counted as profit or loss')}
   </div>
   <div class="card"><h2>Profit by month <span class="muted sm" style="font-weight:400">(items sold, before expenses)</span></h2>${barChart(monthlyProfit(), repYear)}</div>
   <div class="card"><h2>Cash flow by month <span class="muted sm" style="font-weight:400">(money in minus money out, including expenses)</span></h2>${barChart(monthlyCash(), repYear)}</div>
-  <div class="card"><h2>Stale inventory <span class="muted" style="font-weight:400">(more than ${S.settings.staleDays} days since listed, or since bought if not listed)</span></h2>
+  ${lowCard()}<div class="card"><h2>Stale inventory <span class="muted" style="font-weight:400">(more than ${S.settings.staleDays} days since listed, or since bought if not listed)</span></h2>
     ${stale.length ? `<div class="tablewrap"><table><tr><th>Item</th><th class="n">Cost</th><th class="n">Days held</th><th class="editonly"></th></tr>
       ${stale.map(i => `<tr><td>${esc(i.name)}</td><td class="n">${money(basis(i))}</td><td class="n">${staleAge(i)}</td><td class="n editonly"><button class="ghost small" data-act="sell" data-id="${i.id}">Sell</button></td></tr>`).join('')}
     </table></div>` : '<div class="empty">Nothing stale. Everything is moving.</div>'}
@@ -413,7 +416,7 @@ function viewInv(){
     <button class="ghost" data-act="add-lot">+ Add lot</button>
     <button class="ghost" data-act="sell-bundle">Sell bundle</button>
   </div><div class="toolbar">
-    <select id="fStatus">${[['stock','In stock (all)'],['listed','Listed'],['unlisted','Not listed'],['sold','Sold'],['traded','Traded away'],['all','All']].map(([k, l]) => opt(k, l, invFilter.status)).join('')}</select>
+    <select id="fStatus">${[['stock','In stock (all)'],['listed','Listed'],['unlisted','Not listed'],['sold','Sold'],['traded','Traded away'],['personal','My collection'],['all','All']].map(([k, l]) => opt(k, l, invFilter.status)).join('')}</select>
     <select id="fCat">${opt('', 'All categories', invFilter.cat)}${cats.map(c => opt(c, c, invFilter.cat)).join('')}</select>
     <select id="fSrc">${opt('', 'All sources', invFilter.src)}${srcs.map(c => opt(c, c, invFilter.src)).join('')}</select>
     <select id="fSort">${[['new','Newest first'],['old','Oldest first'],['profit','Profit: high to low'],['loss','Profit: low to high'],['cost','Cost: high to low'],['age','Waiting longest'],['name','Name A–Z']].map(([k, l]) => opt(k, l, invFilter.sort)).join('')}</select>
@@ -434,6 +437,7 @@ function invTable(){
     let status;
     if (sold) status = `<span class="tag">sold ${esc(i.sale.date)} · ${esc(i.sale.platform)}${i.sale.bundleId ? ' · bundle' : ''}</span>`;
     else if (i.status === 'traded') status = '<span class="tag">traded away</span>';
+    else if (i.status === 'personal') status = '<span class="tag">kept (mine)</span>';
     else if (i.listing) { const d = drops(i); status = `<span class="tag ${stale ? 'stale' : ''}">listed ${age}d · ${money(i.listing.price)}${d ? ' · ↓' + d : ''}</span>`; }
     else status = `<span class="tag ${stale ? 'stale' : ''}">${age}d in stock</span>`;
     let cost = money(b) + (parts ? `<div class="muted sm">incl. ${money(parts)} repairs/upgrades</div>` : '');
@@ -448,6 +452,7 @@ function invTable(){
       <td class="editonly"><div class="acts">
         ${i.status !== 'traded' ? `<button class="ghost small" data-act="sell" data-id="${i.id}">${sold ? 'Edit sale' : 'Sell'}</button>` : ''}
         ${i.status === 'stock' ? `<button class="ghost small" data-act="list" data-id="${i.id}">${i.listing ? 'Listing' : 'List'}</button>` : ''}
+        ${i.status === 'stock' ? `<button class="ghost small" data-act="keep" data-id="${i.id}">Keep</button>` : ''}${i.status === 'personal' ? `<button class="ghost small" data-act="unkeep" data-id="${i.id}">Back to stock</button>` : ''}
         <button class="ghost small" data-act="costs" data-id="${i.id}">Costs</button>
         <button class="ghost small" data-act="edit-item" data-id="${i.id}">Edit</button>
         <button class="ghost small danger" data-act="del-item" data-id="${i.id}">Delete</button></div></td></tr>`;
@@ -498,6 +503,71 @@ function flipTable(list){
   return `<div class="tablewrap"><table><tr><th>Item</th><th>Sold</th><th>Platform</th><th class="n">Cost</th><th class="n">You kept</th><th class="n">Profit</th><th class="n">ROI</th><th class="n">Days</th></tr>
   ${list.map(i => { const b = basis(i), p = itemProfit(i); return `<tr><td>${esc(i.name)}</td><td>${esc(i.sale.date)}</td><td>${esc(i.sale.platform)}</td><td class="n">${money(b)}</td><td class="n">${money(saleNet(i.sale))}</td><td class="n ${cls(p)}">${money(p)}</td><td class="n">${b > 0 ? (p / b * 100).toFixed(0) + '%' : ''}</td><td class="n">${Math.max(0, daysBetween(i.buyDate, i.sale.date))}</td></tr>`; }).join('')}</table></div>`;
 }
+const fmtQty = n => Number.isInteger(n) ? n.toLocaleString('en-US') : String(Math.round(n * 100) / 100);
+const supQty = x => (x.log || []).reduce((a, l) => a + num(l.qty), 0);
+const supAvg = x => { let q = 0, c = 0; (x.log || []).forEach(l => { if (l.type === 'add') { q += num(l.qty); c += num(l.cost); } }); return q > 0 ? c / q : 0; };
+const lowSupplies = () => S.supplies.filter(x => num(x.low) > 0 && supQty(x) <= num(x.low));
+function lowCard(){
+  const low = lowSupplies();
+  return low.length ? `<div class="card" style="border-color:var(--warn)"><b>Running low:</b> ${low.map(x => esc(x.name) + ' (' + fmtQty(supQty(x)) + ' ' + esc(x.unit) + ' left)').join(', ')}</div>` : '';
+}
+function viewSupplies(){
+  const rows = [...S.supplies].sort((a, b) => a.name.localeCompare(b.name));
+  const total = rows.reduce((a, x) => a + supQty(x) * supAvg(x), 0);
+  return `<div class="toolbar editonly"><button class="primary" data-act="new-supply">+ New supply</button></div>
+  <p class="muted" style="margin-top:0">Track how much CO2, green gas, BBs and other consumables you have. Buying stock can log an expense for you. Free gifts, like CO2 that came with a gun, go in at $0.</p>
+  ${lowCard()}
+  <div class="grid">${stat('Supplies on hand', money(total), 'at your average cost')}</div>
+  <div class="card">${rows.length ? `<div class="tablewrap"><table><tr><th>Supply</th><th class="n">On hand</th><th class="n">Avg cost each</th><th class="n">Value</th><th></th></tr>
+  ${rows.map(x => { const q = supQty(x), isLow = num(x.low) > 0 && q <= num(x.low); return `<tr><td>${esc(x.name)}${isLow ? ' <span class="tag stale">low</span>' : ''}</td>
+    <td class="n">${fmtQty(q)} ${esc(x.unit)}</td><td class="n">${money(supAvg(x))}</td><td class="n">${money(q * supAvg(x))}</td>
+    <td><div class="acts"><button class="ghost small editonly" data-act="sup-add" data-id="${x.id}">+ Stock</button><button class="ghost small editonly" data-act="sup-use" data-id="${x.id}">Use</button><button class="ghost small editonly" data-act="sup-count" data-id="${x.id}">Recount</button><button class="ghost small" data-act="sup-history" data-id="${x.id}">History</button><button class="ghost small editonly" data-act="edit-supply" data-id="${x.id}">Edit</button><button class="ghost small danger editonly" data-act="del-supply" data-id="${x.id}">Delete</button></div></td></tr>`; }).join('')}</table></div>` : '<div class="empty">No supplies yet. Add CO2, green gas, BBs or anything else you use up.</div>'}</div>`;
+}
+function supplyForm(id){
+  const x = id ? S.supplies.find(y => y.id === id) : {unit:'', low:''};
+  openDlg(`<form data-form="supply" data-id="${id || ''}"><h2>${id ? 'Edit supply' : 'New supply'}</h2>
+    <label>Name<input name="name" required list="supNames" value="${esc(x.name)}" placeholder="e.g. CO2 12g cartridges"><datalist id="supNames"><option value="CO2 12g cartridges"><option value="Green gas"><option value="BBs 0.20g"><option value="BBs 0.25g"><option value="Silicone oil"></datalist></label>
+    <div class="two"><label>Counted in<input name="unit" required list="supUnits" value="${esc(x.unit)}" placeholder="cartridges, cans, rounds…"><datalist id="supUnits"><option value="cartridges"><option value="cans"><option value="rounds"><option value="bags"><option value="pcs"></datalist></label>
+    <label>Warn me at or below<input type="number" step="any" min="0" name="low" value="${x.low ?? ''}" placeholder="optional"></label></div>
+    <div class="row"><button class="primary" type="submit">Save</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+}
+function stockForm(id){
+  const x = S.supplies.find(y => y.id === id);
+  const guess = /bb/i.test(x.name) ? 'Testing BBs & ammo' : /gas|co2/i.test(x.name) ? 'Green gas / CO2' : /batter/i.test(x.name) ? 'Batteries' : 'Other';
+  openDlg(`<form data-form="stockAdd" data-id="${id}"><h2>Add stock: ${esc(x.name)}</h2>
+    <div class="two"><label>Date<input type="date" name="date" required value="${today()}"></label>
+    <label>How many (${esc(x.unit)})<input type="number" step="any" min="0" name="qty" required></label></div>
+    <label class="chk"><input type="checkbox" name="gift"> Free / a gift (it came with something, no cost)</label>
+    <div class="two"><label>Total cost ($)<input type="number" step="0.01" min="0" name="cost" value="0"></label>
+    <label>Expense category<select name="category">${EXP_CATS.map(c => `<option ${c === guess ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
+    <label class="chk"><input type="checkbox" name="expense" checked> Also log the cost as an expense</label>
+    <label>Note (where from, or what it came with)<input name="note" placeholder="e.g. free with the M4"></label>
+    <div class="row"><button class="primary" type="submit">Add stock</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+}
+function useForm(id){
+  const x = S.supplies.find(y => y.id === id);
+  openDlg(`<form data-form="stockUse" data-id="${id}"><h2>Use: ${esc(x.name)}</h2>
+    <p class="muted sm" style="margin-top:0">On hand: ${fmtQty(supQty(x))} ${esc(x.unit)}</p>
+    <div class="two"><label>Date<input type="date" name="date" required value="${today()}"></label>
+    <label>How many used<input type="number" step="any" min="0" name="qty" required></label></div>
+    <label>Note<input name="note" placeholder="e.g. testing the M4"></label>
+    <div class="row"><button class="primary" type="submit">Log use</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+}
+function countForm(id){
+  const x = S.supplies.find(y => y.id === id);
+  openDlg(`<form data-form="stockCount" data-id="${id}"><h2>Recount: ${esc(x.name)}</h2>
+    <p class="muted sm" style="margin-top:0">The app thinks you have ${fmtQty(supQty(x))} ${esc(x.unit)}. Enter what you actually have and it will log the difference.</p>
+    <label>Actual count (${esc(x.unit)})<input type="number" step="any" min="0" name="actual" required></label>
+    <div class="row"><button class="primary" type="submit">Save count</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
+}
+function supHistory(id){
+  const x = S.supplies.find(y => y.id === id), log = [...(x.log || [])].sort((a, b) => b.date.localeCompare(a.date)), label = {add:'Added', use:'Used', adjust:'Recount'};
+  openDlg(`<h2>${esc(x.name)}: history</h2><p class="muted sm" style="margin-top:0">On hand: <b>${fmtQty(supQty(x))} ${esc(x.unit)}</b> · average cost ${money(supAvg(x))} each</p>
+    ${log.length ? `<div class="tablewrap" style="max-height:320px;overflow:auto"><table><tr><th>Date</th><th></th><th class="n">Qty</th><th class="n">Cost</th><th>Note</th><th class="editonly"></th></tr>
+    ${log.map(l => `<tr><td>${esc(l.date)}</td><td>${label[l.type] || ''}</td><td class="n">${num(l.qty) > 0 ? '+' : ''}${fmtQty(num(l.qty))}</td><td class="n">${l.type === 'add' ? money(l.cost) : ''}</td><td>${esc(l.note)}</td><td class="n editonly"><button class="ghost small danger" data-act="del-suplog" data-id="${id}" data-lid="${l.id}">✕</button></td></tr>`).join('')}</table></div>` : '<p class="muted">Nothing logged yet.</p>'}
+    <div class="row" style="margin-top:12px"><button class="ghost" data-act="dlg-close">Close</button></div>`);
+}
+
 function viewReports(){
   const sold = S.items.filter(i => i.status === 'sold' && i.sale && (!repYear || i.sale.date.slice(0, 4) === repYear)).sort((a, b) => itemProfit(b) - itemProfit(a));
   const kb = Math.min(5, Math.ceil(sold.length / 2)), kw = Math.min(5, Math.floor(sold.length / 2));
@@ -657,15 +727,16 @@ function updateSell(f, changed){
 
 function lotForm(){
   openDlg(`<form data-form="lot"><h2>Add lot</h2>
-    <p class="muted" style="margin-top:0;font-size:13px">One purchase, several items. The total cost is split across the items by estimated value (evenly if you leave the values blank).</p>
+    <p class="muted" style="margin-top:0;font-size:13px">One purchase, several items. The total cost is split across the items by estimated value (evenly if you leave the values blank). Tick <b>Keep</b> on anything you're not selling.</p>
     <div class="two"><label>Date acquired<input type="date" name="date" required value="${today()}"></label>
     <label>Where you bought it<input name="source"></label></div>
     <div class="two"><label>Total price paid ($)<input type="number" step="0.01" min="0" name="lotPrice" required></label>
     <label>Shipping / tax paid ($)<input type="number" step="0.01" min="0" name="lotShip" value="0"></label></div>
     <fieldset><legend>Items in the lot</legend><div id="inRows"></div><button type="button" class="ghost small" data-act="add-in-row">+ Add item</button></fieldset>
+    <label>If you keep any of them<select name="keepMode"><option value="personal">Count the kept items as a personal purchase (not part of my profit)</option><option value="spread">Add their cost to the items I'm selling (my profit shows the whole lot)</option></select></label>
     <div class="preview" id="lotPreview"></div>
     <div class="row"><button class="primary" type="submit">Save lot</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
-  addInRow(); addInRow(); updateLot();
+  addInRow(true); addInRow(true); updateLot();
 }
 function updateLot(){
   const f = $('form[data-form=lot]'); if (!f) return;
@@ -686,8 +757,8 @@ function tradeForm(){
     <div class="row"><button class="primary" type="submit">Save trade</button><button type="button" class="ghost" data-act="dlg-close">Cancel</button></div></form>`);
   addInRow(); updateTrade();
 }
-function addInRow(){
-  $('#inRows').insertAdjacentHTML('beforeend', `<div class="inrow cat"><input name="inName" placeholder="Item name" required>${catSelect('inCat', '').replace('(none)', 'Category')}<input name="inValue" type="number" step="0.01" min="0" placeholder="Est. value $"><button type="button" class="ghost small" data-act="rm-in-row">✕</button></div>`);
+function addInRow(withKeep){
+  $('#inRows').insertAdjacentHTML('beforeend', `<div class="inrow cat"><input name="inName" placeholder="Item name" required>${catSelect('inCat', '').replace('(none)', 'Category')}<input name="inValue" type="number" step="0.01" min="0" placeholder="Est. value $"><span style="display:flex;gap:6px;align-items:center">${withKeep ? '<label class="chk" style="margin:0;white-space:nowrap"><input type="checkbox" name="inKeep"> Keep</label>' : ''}<button type="button" class="ghost small" data-act="rm-in-row">✕</button></span></div>`);
 }
 
 function bundleForm(){
@@ -829,15 +900,47 @@ const handlers = {
     const names = [...f.querySelectorAll('input[name=inName]')].map(i => i.value.trim());
     const vals = [...f.querySelectorAll('input[name=inValue]')].map(i => num(i.value));
     const cats = [...f.querySelectorAll('select[name=inCat]')].map(x => x.value);
-    const price = num(val(f, 'lotPrice')), ship = num(val(f, 'lotShip')), vsum = vals.reduce((a, b) => a + b, 0);
+    const keeps = [...f.querySelectorAll('input[name=inKeep]')].map(x => x.checked);
+    const price = num(val(f, 'lotPrice')), ship = num(val(f, 'lotShip'));
+    const spread = val(f, 'keepMode') === 'spread' && keeps.some(Boolean) && !keeps.every(Boolean);
+    let w = vals.reduce((a, b) => a + b, 0) > 0 ? vals.slice() : names.map(() => 1);
+    if (spread) w = w.map((x, i) => keeps[i] ? 0 : x);
+    if (!(w.reduce((a, b) => a + b, 0) > 0)) w = names.map((_, i) => spread && keeps[i] ? 0 : 1);
+    const ws = w.reduce((a, b) => a + b, 0); let li = 0; w.forEach((x, i) => { if (x > 0) li = i; });
     const lid = uid(); let usedP = 0, usedS = 0;
     names.forEach((n, i) => {
-      const last = i === names.length - 1, share = vsum > 0 ? vals[i] / vsum : 1 / names.length;
-      const bp = last ? +(price - usedP).toFixed(2) : +(price * share).toFixed(2);
-      const bs = last ? +(ship - usedS).toFixed(2) : +(ship * share).toFixed(2);
+      const bp = i === li ? +(price - usedP).toFixed(2) : +(price * w[i] / ws).toFixed(2);
+      const bs = i === li ? +(ship - usedS).toFixed(2) : +(ship * w[i] / ws).toFixed(2);
       usedP += bp; usedS += bs;
-      S.items.push({id:uid(), name:n, category:cats[i] || '', source:val(f, 'source').trim(), buyDate:val(f, 'date'), buyPrice:bp, buyShip:bs, status:'stock', acquiredVia:'purchase', lotId:lid, notes:''});
+      S.items.push({id:uid(), name:n, category:cats[i] || '', source:val(f, 'source').trim(), buyDate:val(f, 'date'), buyPrice:bp, buyShip:bs, status:keeps[i] ? 'personal' : 'stock', acquiredVia:'purchase', lotId:lid, notes:''});
     });
+    closeDlg(); save();
+  },
+  supply(f){
+    const id = f.dataset.id, x = id ? S.supplies.find(y => y.id === id) : {id:uid(), log:[]};
+    x.name = val(f, 'name').trim(); x.unit = val(f, 'unit').trim(); x.low = num(val(f, 'low'));
+    if (!id) S.supplies.push(x);
+    closeDlg(); save();
+    if (!id) stockForm(x.id);
+  },
+  stockAdd(f){
+    const x = S.supplies.find(y => y.id === f.dataset.id), gift = f.elements.gift.checked;
+    const qty = num(val(f, 'qty')), cost = gift ? 0 : num(val(f, 'cost')), date = val(f, 'date'), note = val(f, 'note').trim();
+    if (!(qty > 0)) { alert('Enter how many you got.'); return; }
+    x.log.push({id:uid(), date, type:'add', qty, cost, note:note || (gift ? 'Free / gift' : '')});
+    if (!gift && cost > 0 && f.elements.expense.checked) S.expenses.push({id:uid(), date, amount:cost, category:val(f, 'category'), desc:fmtQty(qty) + ' ' + x.unit + ' ' + x.name + (note ? ' (' + note + ')' : ''), supplyId:x.id});
+    closeDlg(); save();
+  },
+  stockUse(f){
+    const x = S.supplies.find(y => y.id === f.dataset.id), qty = num(val(f, 'qty')), have = supQty(x);
+    if (!(qty > 0)) { alert('Enter how many you used.'); return; }
+    if (qty > have && !confirm('You only have ' + fmtQty(have) + ' ' + x.unit + ' on record. Log it anyway?')) return;
+    x.log.push({id:uid(), date:val(f, 'date'), type:'use', qty:-qty, cost:0, note:val(f, 'note').trim()});
+    closeDlg(); save();
+  },
+  stockCount(f){
+    const x = S.supplies.find(y => y.id === f.dataset.id), diff = num(val(f, 'actual')) - supQty(x);
+    if (Math.abs(diff) > 1e-9) x.log.push({id:uid(), date:today(), type:'adjust', qty:diff, cost:0, note:'Recount'});
     closeDlg(); save();
   },
   trade(f){
@@ -863,6 +966,7 @@ document.addEventListener('submit', e => { const f = e.target.closest('[data-for
 document.addEventListener('input', e => {
   const f = e.target.closest('form[data-form=sell]'); if (f) updateSell(f, e.target.name);
   if (e.target.closest('form[data-form=list]')) updateList(e.target.closest('form'));
+  if (e.target.closest('form[data-form=stockAdd]')) { const sf = e.target.closest('form'), g = sf.elements.gift.checked; sf.elements.cost.disabled = g; sf.elements.expense.disabled = g; }
   if (e.target.closest('form[data-form=bundle]')) updateBundle(e.target.closest('form'), e.target.name);
   if (e.target.closest('form[data-form=trade]')) updateTrade();
   if (e.target.closest('form[data-form=lot]')) updateLot();
@@ -889,6 +993,16 @@ document.addEventListener('click', async e => {
   else if (a === 'add-item') itemForm();
   else if (a === 'edit-item') itemForm(id);
   else if (a === 'add-lot') lotForm();
+  else if (a === 'keep') { const it = S.items.find(x => x.id === id); it.status = 'personal'; delete it.listing; save(); }
+  else if (a === 'unkeep') { S.items.find(x => x.id === id).status = 'stock'; save(); }
+  else if (a === 'new-supply') supplyForm();
+  else if (a === 'edit-supply') supplyForm(id);
+  else if (a === 'del-supply') { const x = S.supplies.find(y => y.id === id); if (confirm('Delete "' + x.name + '" and its history? Expenses you logged for it stay.')) { S.supplies = S.supplies.filter(y => y.id !== id); save(); } }
+  else if (a === 'sup-add') stockForm(id);
+  else if (a === 'sup-use') useForm(id);
+  else if (a === 'sup-count') countForm(id);
+  else if (a === 'sup-history') supHistory(id);
+  else if (a === 'del-suplog') { const x = S.supplies.find(y => y.id === id); x.log = x.log.filter(l => l.id !== b.dataset.lid); save(); supHistory(id); }
   else if (a === 'csv-sales') csvSales();
   else if (a === 'csv-exp') csvExpenses();
   else if (a === 'csv-inv') csvInventory();
@@ -912,7 +1026,7 @@ document.addEventListener('click', async e => {
     if (confirm('Delete "' + it.name + '"? This changes your totals.')) { S.items = S.items.filter(x => x.id !== id); save(); }
   }
   else if (a === 'new-trade') tradeForm();
-  else if (a === 'add-in-row') { addInRow(); updateLot(); }
+  else if (a === 'add-in-row') { addInRow(!!$('form[data-form=lot]')); updateLot(); }
   else if (a === 'rm-in-row') { if (document.querySelectorAll('.inrow').length > 1) { b.closest('.inrow').remove(); updateTrade(); updateLot(); } }
   else if (a === 'del-trade') {
     const t = S.trades.find(x => x.id === id);
