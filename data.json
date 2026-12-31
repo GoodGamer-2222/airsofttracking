@@ -426,6 +426,14 @@
           "qty": 4,
           "cost": 0,
           "note": "Free with the P365"
+        },
+        {
+          "id": "xo5v4gpmyc0ootq",
+          "date": "2026-12-28",
+          "type": "use",
+          "qty": -1,
+          "cost": 0,
+          "note": "Testing the P365"
         }
       ],
       "name": "12g CO2 Cartridge",
