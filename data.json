@@ -157,13 +157,17 @@
       "buyPrice": 30,
       "buyShip": 24,
       "listing": {
-        "price": 85,
+        "price": 75,
         "date": "2026-12-10",
         "ship": 0,
         "history": [
           {
             "date": "2026-12-10",
             "price": 85
+          },
+          {
+            "date": "2027-01-01",
+            "price": 75
           }
         ]
       }
