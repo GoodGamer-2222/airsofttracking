@@ -305,7 +305,18 @@
       "status": "stock",
       "acquiredVia": "purchase",
       "lotId": "er2hgsnmxntimbi",
-      "notes": ""
+      "notes": "",
+      "listing": {
+        "price": 20,
+        "date": "2026-11-21",
+        "ship": 0,
+        "history": [
+          {
+            "date": "2026-11-21",
+            "price": 20
+          }
+        ]
+      }
     },
     {
       "id": "hsk4mehmxntimbi",
