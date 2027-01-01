@@ -181,13 +181,17 @@
       "lotId": "er2hgsnmxntimbi",
       "notes": "",
       "listing": {
-        "price": 17.5,
-        "date": "2026-11-28",
+        "price": 25,
+        "date": "2026-12-26",
         "ship": 0,
         "history": [
           {
             "date": "2026-11-28",
             "price": 17.5
+          },
+          {
+            "date": "2027-01-01",
+            "price": 25
           }
         ]
       }
