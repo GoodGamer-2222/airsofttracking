@@ -271,8 +271,8 @@
     },
     {
       "id": "01fl488mxntimbi",
-      "name": "Cyma P618 w/two mags",
-      "category": "Spring",
+      "name": "Two Mags For CYMA P618",
+      "category": "Magazines",
       "source": "HopUp",
       "buyDate": "2026-12-01",
       "buyPrice": 4.55,
@@ -280,7 +280,8 @@
       "status": "stock",
       "acquiredVia": "purchase",
       "lotId": "er2hgsnmxntimbi",
-      "notes": ""
+      "notes": "",
+      "serial": ""
     },
     {
       "id": "cxwcriomxntimbi",
