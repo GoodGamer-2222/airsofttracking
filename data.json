@@ -281,7 +281,18 @@
       "acquiredVia": "purchase",
       "lotId": "er2hgsnmxntimbi",
       "notes": "",
-      "serial": ""
+      "serial": "",
+      "listing": {
+        "price": 10,
+        "date": "2026-11-10",
+        "ship": 0,
+        "history": [
+          {
+            "date": "2026-11-10",
+            "price": 10
+          }
+        ]
+      }
     },
     {
       "id": "cxwcriomxntimbi",
